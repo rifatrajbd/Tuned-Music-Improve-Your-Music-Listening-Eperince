@@ -16,7 +16,8 @@ import com.tunedplus.music.data.settings.SettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -46,6 +47,7 @@ class OfflineCacher @Inject constructor(
     private val historyDao: HistoryDao,
     private val settings: SettingsStore,
     private val network: NetworkMonitor,
+    private val effects: PlaybackEffects,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _ready = MutableStateFlow<Set<String>>(emptySet())
@@ -64,7 +66,8 @@ class OfflineCacher @Inject constructor(
                 network.isOnline,
                 repository.likedSongs,
                 historyDao.recentlyPlayed().map { list -> list.map { it.toTrack() } },
-            ) { (enabled, maxMb), online, liked, recent -> Plan(enabled, maxMb, online, liked, recent) }
+                effects.busy,
+            ) { (enabled, maxMb), online, liked, recent, busy -> Plan(enabled && !busy, maxMb, online, liked, recent) }
                 .debounce(3_000)
                 .collectLatest { plan -> run(plan) }
         }
@@ -113,10 +116,16 @@ class OfflineCacher @Inject constructor(
             null,
             null,
         )
-        // Stop the copy promptly if Wi-Fi drops or the plan changes.
-        kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { writer.cancel() }
-        runCatching { writer.cache() }
-            .onFailure { Log.w(TAG, "Couldn't cache ${track.title}: ${it.message}") }
+        // writer.cache() blocks, so coroutine cancellation alone can't stop it: run it in a child
+        // and cancel the writer itself the moment playback starts, Wi-Fi drops or the plan changes.
+        val copy = async { runCatching { writer.cache() } }
+        val result = try {
+            copy.await()
+        } catch (e: CancellationException) {
+            writer.cancel()
+            throw e
+        }
+        result.onFailure { Log.w(TAG, "Couldn't cache ${track.title}: ${it.message}") }
             .isSuccess && sources.isFullyCached(track.id)
     }
 

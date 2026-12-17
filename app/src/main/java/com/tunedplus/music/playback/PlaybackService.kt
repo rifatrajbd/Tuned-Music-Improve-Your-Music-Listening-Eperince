@@ -197,6 +197,8 @@ class PlaybackService : MediaLibraryService() {
         com.tunedplus.music.widget.TunedWidget.player = sessionPlayer
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                effects.busy.value = player.playWhenReady && player.playbackState != Player.STATE_IDLE &&
+                    player.playbackState != Player.STATE_ENDED
                 if (events.containsAny(
                         Player.EVENT_MEDIA_METADATA_CHANGED,
                         Player.EVENT_IS_PLAYING_CHANGED,
