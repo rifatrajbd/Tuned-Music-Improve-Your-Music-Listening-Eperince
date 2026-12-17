@@ -79,6 +79,11 @@ fun HomeScreen(
             // The tab wrapper already pads the status bar.
             windowInsets = WindowInsets(0, 0, 0, 0),
         )
+        // A newer Tuned is out: suggest it until it's installed.
+        com.tunedplus.music.ui.components.UpdateBanner(
+            viewModel = hiltViewModel(),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
 
         PullToRefreshBox(
             isRefreshing = refreshing,

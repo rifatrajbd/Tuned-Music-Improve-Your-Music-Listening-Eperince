@@ -347,11 +347,18 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
     }
     }
 
-    // Update check: once in a while on launch; a dialog when a newer release is out.
+    // Update check: a dialog (and a Home banner) when a newer release is out.
     val updates: com.tunedplus.music.ui.components.UpdateViewModel = hiltViewModel()
-    val update by updates.available.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { updates.checkInBackground() }
-    update?.let { com.tunedplus.music.ui.components.UpdateDialog(it, onDismiss = updates::dismiss) }
+    // Check whenever the app comes to the foreground (the checker limits itself to hourly).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) updates.checkInBackground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    com.tunedplus.music.ui.components.UpdatePrompt(updates)
 
     playlistTarget?.let { t ->
         com.tunedplus.music.ui.screens.playlist.AddToPlaylistSheet(track = t, onDismiss = { playlistTarget = null })
