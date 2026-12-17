@@ -169,7 +169,10 @@ class JioSaavnSource @Inject constructor(
         return kotlinx.coroutines.coroutineScope {
             seeds.map { (title, query) ->
                 async {
-                    val tracks = runCatching { search(query).tracks.take(15) }.getOrDefault(emptyList())
+                    val tracks = runCatching {
+                        route({ direct.searchSongs(query, smart = false) }, { serverSearch(query).tracks }) { it.isNotEmpty() }
+                            .take(15)
+                    }.getOrDefault(emptyList())
                     if (tracks.isEmpty()) null else com.tunedplus.music.core.model.HomeSection(title, tracks)
                 }
             }.awaitAll().filterNotNull()

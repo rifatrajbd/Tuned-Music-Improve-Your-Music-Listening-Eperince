@@ -32,9 +32,77 @@ class JioSaavnDirectApi @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
 ) {
-    fun searchSongs(query: String, limit: Int = 25): List<Track> {
-        val root = call("search.getResults", "q" to query, "n" to limit.toString(), "p" to "1")
-        return root.obj()?.get("results")?.arr().orEmpty().mapNotNull { it.obj()?.toTrack() }
+    /**
+     * Song search that puts the real recording first.
+     *
+     * JioSaavn's plain search is often flooded with covers, lofi, karaoke and instrumental
+     * versions ("Shape of You" returns none of Ed Sheeran's); its autocomplete knows the real
+     * song. So: merge both, then rank by popularity, pushing versions you didn't ask for down.
+     */
+    fun searchSongs(query: String, limit: Int = 25, smart: Boolean = true): List<Track> {
+        if (!smart) {
+            // Feeds (Home rows) keep JioSaavn's own order.
+            return call("search.getResults", "q" to query, "n" to limit.toString(), "p" to "1")
+                .obj()?.get("results")?.arr().orEmpty().mapNotNull { it.obj()?.toTrack() }
+        }
+        val found = LinkedHashMap<String, Hit>()
+        // Autocomplete's songs: the originals. Fetch their full details in one call.
+        runCatching {
+            val ids = call("autocomplete.get", "query" to query).obj()?.get("songs")?.obj()
+                ?.get("data")?.arr().orEmpty().mapNotNull { it.obj()?.str("id") }
+            if (ids.isNotEmpty()) {
+                call("song.getDetails", "pids" to ids.joinToString(",")).obj()?.get("songs")?.arr().orEmpty()
+                    .forEach { el -> el.obj()?.toHit(0)?.let { found.putIfAbsent(it.track.id, it) } }
+            }
+        }.onFailure { android.util.Log.w("JioSaavn", "autocomplete failed: ${it.message}") }
+        call("search.getResults", "q" to query, "n" to limit.toString(), "p" to "1")
+            .obj()?.get("results")?.arr().orEmpty()
+            .forEachIndexed { i, el -> el.obj()?.toHit(i + 1)?.let { found.putIfAbsent(it.track.id, it) } }
+        return rank(query, found.values.toList()).take(limit)
+    }
+
+    private class Hit(val track: Track, val plays: Long, val instrumental: Boolean, val position: Int)
+
+    private fun rank(query: String, hits: List<Hit>): List<Track> {
+        val q = query.lowercase()
+        val qWords = words(q)
+        fun score(h: Hit): Double {
+            val t = h.track
+            val text = "${t.title} ${t.albumTitle.orEmpty()}".lowercase()
+            var s = kotlin.math.log10(h.plays + 1.0)
+            // A version the query didn't ask for (cover, lofi, karaoke…) sinks far down.
+            val textWords = words(text)
+            val variant = VARIANTS.any { v ->
+                val present = if (' ' in v || '-' in v) v in text else v in textWords
+                present && v !in qWords && v !in q
+            } || (h.instrumental && "instrumental" !in qWords)
+            if (variant) s -= 6
+            // Naming the artist in the query: strongly prefer that artist.
+            val artistWords = words(t.artistName.lowercase())
+            if (artistWords.isNotEmpty() && artistWords.any { it.length > 2 && it in qWords }) s += 3
+            // Exact title match beats a song that merely contains the words.
+            val title = t.title.lowercase().substringBefore(" (").trim()
+            if (title.isNotEmpty() && (q == title || q.startsWith("$title ") || q.endsWith(" $title"))) s += 1
+            // Prefer the original album over "Best of" compilations of the same recording.
+            if (COMPILATIONS.any { it in t.albumTitle.orEmpty().lowercase() }) s -= 0.3
+            return s - h.position * 0.02
+        }
+        // Same song on several albums: keep the best-ranked copy only.
+        return hits.sortedByDescending(::score)
+            .distinctBy { "${it.track.title.lowercase().substringBefore(" (").trim()}|${it.track.artistName.lowercase()}" }
+            .map { it.track }
+    }
+
+    private fun words(s: String) = s.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+
+    private fun JsonObject.toHit(position: Int): Hit? {
+        val track = toTrack() ?: return null
+        return Hit(
+            track = track,
+            plays = str("play_count")?.toLongOrNull() ?: 0L,
+            instrumental = str("language") == "instrumental",
+            position = position,
+        )
     }
 
     /** Artist name → portrait URL. */
@@ -132,5 +200,11 @@ class JioSaavnDirectApi @Inject constructor(
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
         val QUALITY_SUFFIX = Regex("""_(12|48|96|160|320)\.mp4""")
         val IMAGE_SIZE = Regex("""\d{2,3}x\d{2,3}""")
+        val VARIANTS = listOf(
+            "cover", "karaoke", "instrumental", "lofi", "lo-fi", "slowed", "reverb", "sped up",
+            "8d", "remix", "piano", "acoustic", "live", "unplugged", "tribute", "originally performed",
+            "made famous", "in the style of", "mashup", "bgm", "ringtone", "flute", "guitar",
+        )
+        val COMPILATIONS = listOf("best of", "hits", "collection", "top ", "essentials", "music day", "dose")
     }
 }
