@@ -19,15 +19,15 @@ val releaseKeystore = secret("RELEASE_KEYSTORE_FILE")?.let { rootProject.file(it
 val hasReleaseSigning = releaseKeystore?.exists() == true
 
 android {
-    namespace = "com.sonora.music"
+    namespace = "com.tunedplus.music"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.sonora.music"
+        applicationId = "com.tunedplus.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -75,6 +75,11 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+        // Material 3 Expressive components (loading indicator, wavy progress, button groups…)
+        freeCompilerArgs += listOf(
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+        )
     }
     buildFeatures {
         compose = true
@@ -100,7 +105,6 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.palette)
     debugImplementation(libs.androidx.ui.tooling)

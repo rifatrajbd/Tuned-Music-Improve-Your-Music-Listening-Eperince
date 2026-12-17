@@ -8,7 +8,7 @@
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.**
 -keepclassmembers class **$$serializer { *; }
--keepclasseswithmembers class com.sonora.music.** {
+-keepclasseswithmembers class com.tunedplus.music.** {
     @kotlinx.serialization.Serializable <fields>;
 }
 

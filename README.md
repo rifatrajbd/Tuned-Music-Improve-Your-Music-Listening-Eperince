@@ -8,7 +8,7 @@ One search across your music sources, a radio that follows the vibe of what you 
 
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)
 ![Language](https://img.shields.io/badge/Kotlin-100%25-7F52FF?logo=kotlin&logoColor=white)
-![UI](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+![UI](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
 [![Release](https://img.shields.io/github/v/release/rifatrajbd/Tuned-Music-Improve-Your-Music-Listening-Eperince?color=82D3E0)](https://github.com/rifatrajbd/Tuned-Music-Improve-Your-Music-Listening-Eperince/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/rifatrajbd/Tuned-Music-Improve-Your-Music-Listening-Eperince/total?color=82D3E0)](https://github.com/rifatrajbd/Tuned-Music-Improve-Your-Music-Listening-Eperince/releases)
 
@@ -25,7 +25,8 @@ One search across your music sources, a radio that follows the vibe of what you 
 - **Loudness normalization**: every song plays at the same level (−14 LUFS), with no sudden jumps
 - **Headphone EQ**: pick your headphones from thousands of AutoEq profiles to correct their sound
 - **Fades and crossfade**: smooth fade on pause and play, a 0–12 s crossfade, and a sleep timer that fades out (or stops at the end of the song)
-- **Better streaming quality**: Opus audio where available, plus a data saver for mobile data
+- **Best quality on Wi-Fi**: on Wi-Fi every source streams its highest quality automatically; on mobile data you pick the quality, with an optional data saver
+- **Better streaming quality**: Opus audio where available
 
 ### 🔍 Discovery
 - **Radio / Up next**: a YouTube-Music-style queue that follows the vibe of what you're playing
@@ -34,7 +35,8 @@ One search across your music sources, a radio that follows the vibe of what you 
 - **Several sources**: online streaming (including JioSaavn Direct) and music stored on your phone, with automatic fallback when one source fails
 
 ### 🎨 Design
-- **Full Material 3**: Material Symbols icons, M3 cards, lists and top bars, and dynamic color
+- **Material 3 Expressive, like current Pixel apps**: Google Sans Flex, wallpaper colors, springy motion, a morphing loading indicator and wavy progress bars
+- **Pixel-style screens**: a carousel on Home, Android 16-style grouped settings, and big play controls that change shape
 - **Apple-style synced lyrics**: tap Lyrics and the cover flips into full-screen lyrics
 - **AMOLED black theme** and light/dark modes
 - **Library**: liked songs, playlists, downloads, history and listening stats
@@ -57,7 +59,7 @@ Requires Android 8.0 (API 26) or newer.
 
 | Layer | Choice |
 |-------|--------|
-| Language / UI | Kotlin · Jetpack Compose · Material 3 |
+| Language / UI | Kotlin · Jetpack Compose · Material 3 Expressive · Google Sans Flex |
 | Playback | Media3 / ExoPlayer, with a custom audio processor (EQ + loudness) |
 | Storage | Room |
 | DI | Hilt |

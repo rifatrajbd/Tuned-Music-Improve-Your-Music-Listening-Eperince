@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Sonora launcher icon foreground: white beamed music note (♫) with a soft offset shadow,
+  Tuned launcher icon foreground: white beamed music note (♫) with a soft offset shadow,
   matching the provided logo. Sized within the adaptive-icon safe zone (central ~66dp of 108).
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"

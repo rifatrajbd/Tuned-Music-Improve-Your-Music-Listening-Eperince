@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Sonora"
+rootProject.name = "Tuned"
 include(":app")

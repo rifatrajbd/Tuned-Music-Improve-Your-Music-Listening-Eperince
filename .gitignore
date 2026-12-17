@@ -13,7 +13,7 @@ local.properties
 *.keystore
 !debug.keystore
 
-# Sonora: never commit source credentials / tokens
+# Tuned: never commit source credentials / tokens
 secrets.properties
 *.arl
 

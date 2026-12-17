@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Sonora</string>
+    <string name="app_name">Tuned</string>
 
     <!-- Bottom navigation -->
     <string name="nav_home">Home</string>
@@ -27,6 +27,6 @@
     <string name="settings_sources">Music sources</string>
     <string name="settings_quality">Audio quality</string>
     <string name="settings_theme">Appearance</string>
-    <string name="settings_about">About Sonora</string>
+    <string name="settings_about">About Tuned</string>
     <string name="about_credits">Credits &amp; acknowledgements</string>
 </resources>
