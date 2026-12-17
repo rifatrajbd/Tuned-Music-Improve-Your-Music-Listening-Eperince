@@ -49,6 +49,12 @@ interface SongDao {
 
     @Query("SELECT localPath FROM songs WHERE id = :id AND downloaded = 1 LIMIT 1")
     suspend fun localPath(id: String): String?
+
+    @Query("SELECT * FROM songs")
+    suspend fun all(): List<SongEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(song: SongEntity)
 }
 
 @Dao
@@ -82,6 +88,9 @@ interface HistoryDao {
 
     @Query("DELETE FROM play_events")
     suspend fun clear()
+
+    @Query("SELECT * FROM play_events ORDER BY playedAt")
+    suspend fun all(): List<PlayEventEntity>
 }
 
 @Dao
@@ -112,7 +121,49 @@ interface PlaylistDao {
             "WHERE ps.playlistId = :playlistId ORDER BY ps.position"
     )
     fun songsIn(playlistId: Long): Flow<List<SongEntity>>
+
+    @Query(
+        "SELECT p.id, p.name, p.createdAt, " +
+            "(SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlistId = p.id) AS songCount, " +
+            "(SELECT s.thumbnailUrl FROM playlist_songs ps JOIN songs s ON s.id = ps.songId " +
+            "WHERE ps.playlistId = p.id ORDER BY ps.position LIMIT 1) AS cover " +
+            "FROM playlists p ORDER BY p.createdAt DESC"
+    )
+    fun summaries(): Flow<List<PlaylistSummary>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    fun playlist(id: Long): Flow<PlaylistEntity?>
+
+    @Query("UPDATE playlists SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :id")
+    suspend fun clearSongs(id: Long)
+
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun removeSong(playlistId: Long, songId: String)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun maxPosition(playlistId: Long): Int
+
+    @Query("SELECT * FROM playlists")
+    suspend fun allPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_songs")
+    suspend fun allRefs(): List<PlaylistSongCrossRef>
 }
+
+/** A playlist with its song count and the first song's cover, for lists. */
+data class PlaylistSummary(
+    val id: Long,
+    val name: String,
+    val createdAt: Long,
+    val songCount: Int,
+    val cover: String?,
+)
 
 @Database(
     entities = [SongEntity::class, PlayEventEntity::class, PlaylistEntity::class, PlaylistSongCrossRef::class, LyricsEntity::class],

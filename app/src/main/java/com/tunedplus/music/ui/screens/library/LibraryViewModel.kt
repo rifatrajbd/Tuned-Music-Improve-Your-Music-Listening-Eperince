@@ -22,7 +22,15 @@ class LibraryViewModel @Inject constructor(
     private val localSource: LocalMusicSource,
     private val matcher: MetadataMatcher,
     settings: SettingsStore,
+    private val playlistRepo: com.tunedplus.music.data.repository.PlaylistRepository,
 ) : ViewModel() {
+
+    val playlists: StateFlow<List<com.tunedplus.music.data.db.PlaylistSummary>> = playlistRepo.playlists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun createPlaylist(name: String, then: (Long) -> Unit) {
+        viewModelScope.launch { then(playlistRepo.create(name)) }
+    }
 
     val likedSongs: StateFlow<List<Track>> = repository.likedSongs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

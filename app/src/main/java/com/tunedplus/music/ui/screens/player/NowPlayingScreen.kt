@@ -1,12 +1,14 @@
 package com.tunedplus.music.ui.screens.player
 
+import com.tunedplus.music.ui.components.playerColorScheme
+import com.tunedplus.music.ui.components.rememberCoverColor
+import androidx.compose.animation.animateColorAsState
+import com.tunedplus.music.ui.components.rememberArtworkUrl
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.DpSize
 import com.tunedplus.music.ui.components.Icon
 import com.tunedplus.music.ui.components.Symbols
@@ -51,6 +53,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -102,11 +105,89 @@ fun NowPlayingScreen(
     onSeek: (Long) -> Unit,
     onOpenArtist: (String) -> Unit,
     onCollapse: () -> Unit,
-    wavySeekBar: Boolean = true,
+    streamDetails: () -> com.tunedplus.music.playback.StreamDetails? = { null },
+    onAddToPlaylist: () -> Unit = {},
+) {
+    // The player wears the cover's colors (always a dark scheme), like YouTube Music.
+    val coverColor = rememberCoverColor(rememberArtworkUrl(track))
+    val tinted = remember(coverColor) { coverColor?.let(::playerColorScheme) }
+    val base = MaterialTheme.colorScheme
+    val scheme = tinted ?: base
+    // Ease between songs' colors instead of jumping.
+    val animated = scheme.copy(
+        surface = animateColorAsState(scheme.surface, tween(600), label = "bg").value,
+        primary = animateColorAsState(scheme.primary, tween(600), label = "primary").value,
+        secondaryContainer = animateColorAsState(scheme.secondaryContainer, tween(600), label = "tonal").value,
+    )
+    MaterialTheme(colorScheme = animated, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides animated.onSurface,
+        ) {
+            NowPlayingBody(
+                track = track,
+                isPlaying = isPlaying,
+                isLiked = isLiked,
+                isDownloaded = isDownloaded,
+                isDownloading = isDownloading,
+                hasNext = hasNext,
+                hasPrevious = hasPrevious,
+                positionFlow = positionFlow,
+                repeatMode = repeatMode,
+                sleepActive = sleepActive,
+                queue = queue,
+                currentIndex = currentIndex,
+                loadingMore = loadingMore,
+                onJumpTo = onJumpTo,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+                onToggleLike = onToggleLike,
+                onToggleDownload = onToggleDownload,
+                onCycleRepeat = onCycleRepeat,
+                onSetSleepTimer = onSetSleepTimer,
+                onSeek = onSeek,
+                onOpenArtist = onOpenArtist,
+                onCollapse = onCollapse,
+                streamDetails = streamDetails,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingBody(
+    track: Track,
+    isPlaying: Boolean,
+    isLiked: Boolean,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    hasNext: Boolean,
+    hasPrevious: Boolean,
+    positionFlow: kotlinx.coroutines.flow.StateFlow<Long>,
+    repeatMode: Int,
+    sleepActive: Boolean,
+    queue: List<Track>,
+    currentIndex: Int,
+    loadingMore: Boolean = false,
+    onJumpTo: (Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onToggleLike: () -> Unit,
+    onToggleDownload: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSetSleepTimer: (Int) -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onCollapse: () -> Unit,
+    streamDetails: () -> com.tunedplus.music.playback.StreamDetails? = { null },
+    onAddToPlaylist: () -> Unit = {},
 ) {
     var showLyrics by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // Collected here (not at the app root) so only this screen recomposes with playback progress.
     val positionMs by positionFlow.collectAsStateWithLifecycle()
@@ -122,7 +203,7 @@ fun NowPlayingScreen(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
         AsyncImage(
-            model = track.thumbnailUrl,
+            model = rememberArtworkUrl(track),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().blur(64.dp),
@@ -160,8 +241,9 @@ fun NowPlayingScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // Balances the minimize button so the title stays centred (queue is in the row below).
-                Spacer(Modifier.size(48.dp))
+                IconButton(onClick = { showInfo = true }) {
+                    Icon(Symbols.Info, contentDescription = "Stream info", size = 22.dp)
+                }
             }
 
             // Artwork ⇄ lyrics. Tapping the cover (or the Lyrics button) flips it over; the
@@ -174,10 +256,11 @@ fun NowPlayingScreen(
             ) {
                 if (rotation <= 90f) {
                     AsyncImage(
-                        model = track.thumbnailUrl,
+                        model = rememberArtworkUrl(track),
                         contentDescription = "Album art. Tap for lyrics",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
+                            .fillMaxWidth(0.84f)
                             .aspectRatio(1f)
                             .graphicsLayer {
                                 rotationY = rotation
@@ -241,7 +324,7 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Seek bar: a wavy track that waves while the music plays (or the flat M3 track).
+            // Seek bar: a flat M3 track with a slim bar thumb.
             Spacer(Modifier.height(12.dp))
             val duration = track.durationMs.coerceAtLeast(1L)
             // While dragging, the thumb follows the finger and we seek once on release.
@@ -259,23 +342,10 @@ fun NowPlayingScreen(
                 thumb = {
                     SliderDefaults.Thumb(
                         interactionSource = seekInteraction,
-                        thumbSize = DpSize(4.dp, 28.dp),
+                        thumbSize = DpSize(4.dp, 24.dp),
                     )
                 },
-                track = { st ->
-                    if (wavySeekBar) {
-                        LinearWavyProgressIndicator(
-                            progress = { st.value },
-                            amplitude = { if (isPlaying && dragFraction == null) 1f else 0f },
-                            wavelength = 36.dp,
-                            stroke = Stroke(width = with(density) { 6.dp.toPx() }, cap = StrokeCap.Round),
-                            trackStroke = Stroke(width = with(density) { 6.dp.toPx() }, cap = StrokeCap.Round),
-                            modifier = Modifier.fillMaxWidth().height(16.dp),
-                        )
-                    } else {
-                        SliderDefaults.Track(sliderState = st, drawStopIndicator = null)
-                    }
-                },
+                track = { st -> SliderDefaults.Track(sliderState = st, drawStopIndicator = null, thumbTrackGapSize = 4.dp) },
                 modifier = Modifier.fillMaxWidth(),
             )
             val shownPosition = dragFraction?.let { (it * duration).toLong() } ?: positionMs
@@ -288,7 +358,7 @@ fun NowPlayingScreen(
             // skip buttons. Press squishes the shape; play morphs pill ⇄ rounded square.
             Spacer(Modifier.height(12.dp))
             Row(
-                Modifier.fillMaxWidth().height(88.dp),
+                Modifier.fillMaxWidth(0.86f).height(64.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -298,18 +368,18 @@ fun NowPlayingScreen(
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 ) {
-                    Icon(Symbols.SkipPrevious, contentDescription = "Previous", size = 36.dp, filled = true)
+                    Icon(Symbols.SkipPrevious, contentDescription = "Previous", size = 28.dp, filled = true)
                 }
-                val corner by animateDpAsState(if (isPlaying) 28.dp else 44.dp, label = "playShape")
+                val corner by animateDpAsState(if (isPlaying) 20.dp else 32.dp, label = "playShape")
                 FilledIconButton(
                     onClick = onPlayPause,
                     shape = RoundedCornerShape(corner),
-                    modifier = Modifier.weight(1.6f).fillMaxHeight(),
+                    modifier = Modifier.weight(1.5f).fillMaxHeight(),
                 ) {
                     Icon(
                         if (isPlaying) Symbols.Pause else Symbols.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        size = 44.dp,
+                        size = 34.dp,
                         filled = true,
                     )
                 }
@@ -319,7 +389,7 @@ fun NowPlayingScreen(
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 ) {
-                    Icon(Symbols.SkipNext, contentDescription = "Next", size = 36.dp, filled = true)
+                    Icon(Symbols.SkipNext, contentDescription = "Next", size = 28.dp, filled = true)
                 }
             }
 
@@ -330,10 +400,10 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalIconToggleButton(
+                IconToggleButton(
                     checked = showLyrics,
                     onCheckedChange = { showLyrics = it },
-                    shapes = IconButtonDefaults.toggleableShapes(),
+                    colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = scheme.primary),
                 ) {
                     Icon(Symbols.Lyrics, contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics", filled = showLyrics)
                 }
@@ -353,6 +423,9 @@ fun NowPlayingScreen(
                     shapes = IconButtonDefaults.toggleableShapes(),
                 ) {
                     Icon(Symbols.Bedtime, contentDescription = if (sleepActive) "Sleep timer on" else "Sleep timer", filled = sleepActive)
+                }
+                IconButton(onClick = onAddToPlaylist) {
+                    Icon(Symbols.PlaylistAdd, contentDescription = "Add to playlist")
                 }
                 IconButton(onClick = onToggleDownload, enabled = !isDownloading && !isDownloaded) {
                     when {
@@ -383,6 +456,10 @@ fun NowPlayingScreen(
             onJumpTo = { onJumpTo(it); showQueue = false },
             onDismiss = { showQueue = false },
         )
+    }
+
+    if (showInfo) {
+        StreamInfoSheet(details = streamDetails, onDismiss = { showInfo = false })
     }
 
     if (showSleepDialog) {
@@ -468,7 +545,7 @@ private fun QueueSheet(
                     ),
                     leadingContent = {
                         AsyncImage(
-                            model = t.thumbnailUrl,
+                            model = rememberArtworkUrl(t),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
@@ -499,5 +576,93 @@ private fun QueueSheet(
                 }
             }
         }
+    }
+}
+
+/** Technical details of what's playing: codec, bitrate, sample rate, bit depth, loudness… */
+@Composable
+private fun StreamInfoSheet(
+    details: () -> com.tunedplus.music.playback.StreamDetails?,
+    onDismiss: () -> Unit,
+) {
+    // Re-read every second: the format and loudness fill in as the song plays.
+    var d by remember { mutableStateOf(details()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            d = details()
+        }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 32.dp)) {
+            Text(
+                "Stream info",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            val info = d
+            if (info == null) {
+                Text("Nothing is playing.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 24.dp))
+                return@Column
+            }
+            Text(
+                "${info.track.title} · ${info.track.artistName}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            val f = info.format
+            val mime = f?.mimeType ?: info.stream?.mimeType
+            val bitrate = info.stream?.bitrateKbps ?: f?.bitrateKbps
+            val rows = buildList {
+                add("Source" to info.track.source.displayName)
+                add("Quality" to (info.stream?.quality ?: info.track.maxQuality).chipLabel)
+                add("Codec" to (codecName(mime, f?.codecs) ?: "Unknown"))
+                add("Bitrate" to (bitrate?.let { "$it kbps" } ?: if (codecName(mime, null)?.startsWith("FLAC") == true) "Variable (lossless)" else "Unknown"))
+                add("Sample rate" to (f?.sampleRateHz?.let { hz -> if (hz % 1000 == 0) "${hz / 1000} kHz" else "%.1f kHz".format(hz / 1000f) } ?: "Unknown"))
+                f?.bitDepth?.let { add("Bit depth" to "$it-bit") }
+                add("Channels" to when (f?.channels) { null -> "Unknown"; 1 -> "Mono"; 2 -> "Stereo"; else -> "${f.channels} channels" })
+                add("Loudness" to (info.loudnessLufs?.let { "%.1f LUFS".format(it) + if (info.normalization) " → −14 LUFS" else "" } ?: if (info.normalization) "Measuring…" else "Normalization off"))
+                add("Headphone EQ" to (info.eqProfile ?: "Off"))
+                f?.decoderName?.let { add("Decoder" to it) }
+            }
+            com.tunedplus.music.ui.components.SettingsGroup {
+                rows.forEach { (label, value) ->
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                value,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun codecName(mime: String?, codecs: String?): String? {
+    val m = mime?.lowercase() ?: return codecs
+    return when {
+        "opus" in m -> "Opus"
+        "flac" in m -> "FLAC"
+        "mp4a" in m || "aac" in m || m == "audio/mp4" -> if (codecs?.contains("mp4a.40.5") == true) "HE-AAC" else "AAC"
+        "mpeg" in m || "mp3" in m -> "MP3"
+        "vorbis" in m -> "Vorbis"
+        "alac" in m -> "ALAC"
+        "eac3" in m || "e-ac-3" in m -> "Dolby Digital Plus"
+        "ac3" in m -> "Dolby Digital"
+        "wav" in m || "raw" in m -> "PCM"
+        else -> m.substringAfter('/').uppercase()
     }
 }

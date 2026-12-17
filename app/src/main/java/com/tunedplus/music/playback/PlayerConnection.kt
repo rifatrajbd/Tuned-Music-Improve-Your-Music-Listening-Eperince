@@ -45,6 +45,7 @@ class PlayerConnection @Inject constructor(
     private val recommender: Recommender,
     private val settings: SettingsStore,
     private val effects: PlaybackEffects,
+    private val artwork: com.tunedplus.music.data.artwork.ArtworkResolver,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
@@ -217,6 +218,48 @@ class PlayerConnection @Inject constructor(
         if (c.mediaItemCount == 0) _currentTrack.value = null
         _hasNext.value = c.hasNextMediaItem()
         _hasPrevious.value = c.hasPreviousMediaItem()
+        upgradeArtwork()
+    }
+
+    /** Everything known about the playing stream, for the player's info sheet. */
+    fun streamDetails(): StreamDetails? {
+        val track = _currentTrack.value ?: return null
+        val s = settings.settings.value
+        return StreamDetails(
+            track = track,
+            stream = store.cachedStream(track.id),
+            format = effects.format.value,
+            loudnessLufs = effects.loudness(),
+            normalization = s.audioNormalization,
+            eqProfile = s.eqProfileName.ifBlank { null },
+        )
+    }
+
+    private var artworkFor: String? = null
+
+    /**
+     * YouTube songs arrive with a video frame as their cover. Look up the real album cover for
+     * the playing song and swap it in everywhere: the player, the queue and the notification
+     * (replacing the media item with the same URI only updates its metadata; playback goes on).
+     */
+    private fun upgradeArtwork() {
+        val c = controller ?: return
+        val id = c.currentMediaItem?.mediaId ?: return
+        if (artworkFor == id) return
+        artworkFor = id
+        val track = store.track(id) ?: return
+        if (!artwork.needsLookup(track)) return
+        scope.launch {
+            val url = artwork.resolve(track) ?: return@launch
+            if (url == track.thumbnailUrl) return@launch
+            val better = track.copy(thumbnailUrl = url)
+            store.remember(better)
+            val cc = controller ?: return@launch
+            val index = (0 until cc.mediaItemCount).firstOrNull { cc.getMediaItemAt(it).mediaId == id }
+            if (index != null) cc.replaceMediaItem(index, mediaItem(better))
+            if (_currentTrack.value?.id == id) _currentTrack.value = better
+            _queueFlow.value = _queueFlow.value.map { if (it.id == id) better else it }
+        }
     }
 
     /**
@@ -440,7 +483,7 @@ class PlayerConnection @Inject constructor(
                     .setTitle(track.title)
                     .setArtist(track.artistName)
                     .setAlbumTitle(track.albumTitle)
-                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+                    .setArtworkUri((artwork.cached(track) ?: artwork.instantFallback(track))?.let(android.net.Uri::parse))
                     .setIsPlayable(true)
                     .setIsBrowsable(false)
                     .build()
@@ -459,3 +502,12 @@ class PlayerConnection @Inject constructor(
         controller = null
     }
 }
+
+data class StreamDetails(
+    val track: Track,
+    val stream: com.tunedplus.music.core.model.StreamInfo?,
+    val format: AudioFormatInfo?,
+    val loudnessLufs: Double?,
+    val normalization: Boolean,
+    val eqProfile: String?,
+)

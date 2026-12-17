@@ -52,6 +52,8 @@ class PlayerViewModel @Inject constructor(
         playerConnection.connect()
     }
 
+    fun streamDetails() = playerConnection.streamDetails()
+
     /** Play [track] within [queue] (an album, liked songs…); radio continues after it ends. */
     fun play(track: Track, queue: List<Track> = listOf(track)) {
         val start = queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0

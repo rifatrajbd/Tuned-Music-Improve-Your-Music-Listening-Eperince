@@ -199,7 +199,7 @@ fun OnboardingScreen(onDone: () -> Unit, vm: OnboardingViewModel = hiltViewModel
             val progress by androidx.compose.animation.core.animateFloatAsState(
                 step / (STEPS - 1).toFloat(), label = "setupProgress",
             )
-            androidx.compose.material3.LinearWavyProgressIndicator(
+            LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
             )

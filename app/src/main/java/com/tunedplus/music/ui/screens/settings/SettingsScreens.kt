@@ -96,10 +96,6 @@ fun AppearanceScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()
                     item { RadioRow(p.name.lowercase().replaceFirstChar { it.uppercase() }, selected = s.lyricsPosition == p) { vm.setLyricsPosition(p) } }
                 }
             }
-            SettingsGroup("Player slider style") {
-                item { RadioRow("Default", selected = !s.squigglySlider) { vm.setSquigglySlider(false) } }
-                item { RadioRow("Squiggly", selected = s.squigglySlider) { vm.setSquigglySlider(true) } }
-            }
         }
     }
 }
@@ -258,6 +254,9 @@ fun StorageScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val s by vm.settings.collectAsStateWithLifecycle()
     SettingsScaffold("Storage", onBack) { mod ->
         Column(mod) {
+            SettingsGroup("Smart offline") {
+                item { SwitchRow("Keep music ready offline", "On Wi-Fi, cache your latest liked and played songs so they play without a connection", s.autoOffline, vm::setAutoOffline) }
+            }
             SettingsGroup("Max cache size") {
                 listOf(0 to "Unlimited", 512 to "512 MB", 1024 to "1 GB", 4096 to "4 GB", 8192 to "8 GB")
                     .forEach { (mb, label) -> item { RadioRow(label, selected = s.maxCacheMb == mb) { vm.setMaxCacheMb(mb) } } }
@@ -293,18 +292,63 @@ fun PrivacyScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
 // ---------------- Backup and restore ----------------
 
 @Composable
-fun BackupScreen(onBack: () -> Unit) {
+fun BackupScreen(onBack: () -> Unit, vm: BackupViewModel = hiltViewModel()) {
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val create = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(vm::backup) }
+    val open = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::restore) }
+
     SettingsScaffold("Backup and restore", onBack) { mod ->
         Column(mod) {
-            Footnote("Export your liked songs, playlists and settings, or restore from a backup file.")
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(onClick = {}, modifier = Modifier.weight(1f)) { Text("Backup") }
-                FilledTonalButton(onClick = {}, modifier = Modifier.weight(1f)) { Text("Restore") }
+            SettingsGroup {
+                item {
+                    ActionRowNeutral(
+                        com.tunedplus.music.ui.components.Symbols.Upload,
+                        "Back up",
+                        "Save liked songs, playlists, history and settings to a file",
+                        enabled = !busy,
+                    ) { create.launch(com.tunedplus.music.data.backup.BackupManager.fileName()) }
+                }
+                item {
+                    ActionRowNeutral(
+                        com.tunedplus.music.ui.components.Symbols.Restore,
+                        "Restore",
+                        "Add a backup file's songs, playlists, history and settings to this phone",
+                        enabled = !busy,
+                    ) { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                }
             }
-            Footnote("Backup file handling is coming soon.")
+            if (busy) {
+                Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                    androidx.compose.material3.LoadingIndicator()
+                }
+            }
+            message?.let { Footnote(it) }
+            Footnote("Restoring adds to what's already here; nothing is deleted. Downloaded files aren't in the backup, so restored songs stream until you download them again.")
+        }
+    }
+}
+
+@Composable
+private fun ActionRowNeutral(
+    icon: com.tunedplus.music.ui.components.Symbol,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

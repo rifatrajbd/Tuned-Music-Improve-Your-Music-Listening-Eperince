@@ -52,6 +52,7 @@ class SettingsViewModel @Inject constructor(
     fun setFadeOnPause(v: Boolean) = store.setFadeOnPause(v)
     fun setDataSaverOnMobile(v: Boolean) = store.setDataSaverOnMobile(v)
     fun setBestOnWifi(v: Boolean) = store.setBestOnWifi(v)
+    fun setAutoOffline(v: Boolean) = store.setAutoOffline(v)
 
     // Storage
     fun setMaxCacheMb(v: Int) = store.setMaxCacheMb(v)

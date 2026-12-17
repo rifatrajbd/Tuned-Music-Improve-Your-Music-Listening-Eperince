@@ -125,8 +125,6 @@ private fun defaultRoute(tab: com.tunedplus.music.data.settings.DefaultTab) = wh
 @Composable
 private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewModel()) {
     val navController = rememberNavController()
-    val settingsVm: SettingsViewModel = hiltViewModel()
-    val uiSettings by settingsVm.settings.collectAsStateWithLifecycle()
     val currentTrack by player.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val isLiked by player.currentIsLiked.collectAsStateWithLifecycle()
@@ -156,6 +154,10 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
         }
     }
 
+    var playlistTarget by remember { mutableStateOf<com.tunedplus.music.core.model.Track?>(null) }
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.tunedplus.music.ui.screens.playlist.LocalTrackLongPress provides { t -> playlistTarget = t },
+    ) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         // Insets are handled per-screen (status bar) and by the bottom bar (nav bar). Leaving
@@ -224,6 +226,7 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                         onPlay = { track, q -> player.play(track, q) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         onOpenStats = { navController.navigate(Routes.STATS) },
+                        onOpenPlaylist = { id -> navController.navigate(Routes.playlist(id)) },
                     )
                 } }
                 composable(TopLevelDestination.OFFLINE.route) { TopLevelScreen {
@@ -283,6 +286,12 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                         onBack = { navController.popBackStack() },
                     )
                 }
+                composable(Routes.PLAYLIST) {
+                    com.tunedplus.music.ui.screens.playlist.PlaylistScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlay = { track, q -> player.play(track, q) },
+                    )
+                }
                 composable(Routes.ALBUM) {
                     com.tunedplus.music.ui.screens.detail.DetailScreen(
                         isArtist = false,
@@ -331,9 +340,21 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                 onSeek = player::seekTo,
                 onOpenArtist = { name -> navController.navigate(Routes.artist(name)) },
                 onCollapse = { showNowPlaying = false },
-                wavySeekBar = uiSettings.squigglySlider,
+                streamDetails = player::streamDetails,
+                onAddToPlaylist = { playlistTarget = track },
             )
         }
+    }
+    }
+
+    // Update check: once in a while on launch; a dialog when a newer release is out.
+    val updates: com.tunedplus.music.ui.components.UpdateViewModel = hiltViewModel()
+    val update by updates.available.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { updates.checkInBackground() }
+    update?.let { com.tunedplus.music.ui.components.UpdateDialog(it, onDismiss = updates::dismiss) }
+
+    playlistTarget?.let { t ->
+        com.tunedplus.music.ui.screens.playlist.AddToPlaylistSheet(track = t, onDismiss = { playlistTarget = null })
     }
     }
 }

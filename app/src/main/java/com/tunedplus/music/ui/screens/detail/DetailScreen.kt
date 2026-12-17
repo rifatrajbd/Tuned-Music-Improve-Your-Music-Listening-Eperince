@@ -1,5 +1,6 @@
 package com.tunedplus.music.ui.screens.detail
 
+import com.tunedplus.music.ui.components.rememberArtworkUrl
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.TopAppBarDefaults
 import com.tunedplus.music.ui.components.Icon
@@ -75,7 +76,7 @@ fun DetailScreen(
                     item {
                         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             AsyncImage(
-                                model = tracks.firstOrNull()?.thumbnailUrl,
+                                model = rememberArtworkUrl(tracks.firstOrNull()),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(180.dp).clip(if (isArtist) CircleShape else RoundedCornerShape(20.dp)),

@@ -1,5 +1,11 @@
 package com.tunedplus.music.ui.screens.library
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.TopAppBarDefaults
 import com.tunedplus.music.ui.components.Icon
@@ -46,8 +52,11 @@ fun LibraryScreen(
     onPlay: (Track, List<Track>) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenStats: () -> Unit,
+    onOpenPlaylist: (Long) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    var newPlaylist by remember { mutableStateOf(false) }
     val liked by viewModel.likedSongs.collectAsStateWithLifecycle()
     val local by viewModel.localTracks.collectAsStateWithLifecycle()
     val localEnabled by viewModel.localSyncEnabled.collectAsStateWithLifecycle()
@@ -109,6 +118,28 @@ fun LibraryScreen(
             }
         }
 
+        item {
+            SectionHeader("Playlists", if (playlists.isEmpty()) "Make your own mixes" else "${playlists.size}") {
+                FilledTonalIconButton(onClick = { newPlaylist = true }) {
+                    Icon(Symbols.Add, contentDescription = "New playlist")
+                }
+            }
+        }
+        items(playlists, key = { "pl_" + it.id }) { p ->
+            androidx.compose.material3.ListItem(
+                headlineContent = { Text(p.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                supportingContent = { Text("${p.songCount} ${if (p.songCount == 1) "song" else "songs"}") },
+                leadingContent = {
+                    com.tunedplus.music.ui.screens.playlist.PlaylistCover(null, Modifier.size(52.dp), url = p.cover)
+                },
+                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable { onOpenPlaylist(p.id) },
+            )
+        }
+
         if (liked.isEmpty() && local.isEmpty()) {
             item {
                 EmptyState(
@@ -144,7 +175,17 @@ fun LibraryScreen(
         }
     }
     }
+    if (newPlaylist) {
+        NewPlaylistDialog(
+            onCreate = { name -> newPlaylist = false; viewModel.createPlaylist(name, onOpenPlaylist) },
+            onDismiss = { newPlaylist = false },
+        )
+    }
 }
+
+@Composable
+private fun NewPlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Unit) =
+    com.tunedplus.music.ui.screens.playlist.NameDialog("New playlist", "", "Create", onCreate, onDismiss)
 
 @Composable
 private fun SectionHeader(

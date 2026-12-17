@@ -40,6 +40,8 @@ data class StreamInfo(
     val url: String,
     val quality: AudioQuality,
     val mimeType: String? = null,
+    /** Bitrate of the chosen stream when the source states it. */
+    val bitrateKbps: Int? = null,
     /** Extra headers the player must send (auth cookies, user tokens, spoofed UA). */
     val headers: Map<String, String> = emptyMap(),
     /** When non-null, the player must decrypt with this key (e.g. Deezer Blowfish). */

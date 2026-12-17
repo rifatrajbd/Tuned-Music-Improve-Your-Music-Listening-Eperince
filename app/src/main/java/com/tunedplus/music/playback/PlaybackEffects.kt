@@ -20,6 +20,12 @@ class PlaybackEffects @Inject constructor(
     /** 1 = normal; ramped toward 0 by the sleep timer's fade-out. Applied by the service. */
     @Volatile var sleepGain: Float = 1f
 
+    /** What the player is actually decoding right now, for the player's stream-info sheet. */
+    val format = kotlinx.coroutines.flow.MutableStateFlow<AudioFormatInfo?>(null)
+
+    /** Integrated loudness of the playing song so far (LUFS), from the audio processor. */
+    @Volatile var loudness: () -> Double? = { null }
+
     /**
      * Quality to request for a stream: the best available on Wi-Fi (when "best on Wi-Fi" is on),
      * a light stream on mobile data when data saver is on, otherwise the user's choice. Read from settings each time, so it's right from the first song after
@@ -39,3 +45,15 @@ class PlaybackEffects @Inject constructor(
         (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
     }.getOrDefault(false)
 }
+
+/** The playing stream's format as the decoder sees it. Null fields are unknown. */
+data class AudioFormatInfo(
+    val mimeType: String?,
+    val codecs: String?,
+    val sampleRateHz: Int?,
+    val channels: Int?,
+    val bitrateKbps: Int?,
+    /** Source bit depth, known for PCM-based formats such as FLAC and WAV. */
+    val bitDepth: Int?,
+    val decoderName: String? = null,
+)

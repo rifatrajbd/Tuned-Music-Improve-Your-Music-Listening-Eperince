@@ -33,6 +33,7 @@ fun OfflineScreen(
 ) {
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val local by viewModel.localTracks.collectAsStateWithLifecycle()
+    val ready by viewModel.readyOffline.collectAsStateWithLifecycle()
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
@@ -46,25 +47,25 @@ fun OfflineScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
     ) {
         item {
-            if (!isOnline && (downloads.isNotEmpty() || local.isNotEmpty())) {
+            if (!isOnline && (downloads.isNotEmpty() || local.isNotEmpty() || ready.isNotEmpty())) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 ) {
                     Text(
-                        "No connection — showing your downloaded & local music.",
+                        "No connection: showing music that plays offline.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
         }
-        if (downloads.isEmpty() && local.isEmpty()) {
+        if (downloads.isEmpty() && local.isEmpty() && ready.isEmpty()) {
             item {
                 EmptyState(
                     title = if (isOnline) "No offline music yet" else "You're offline",
-                    subtitle = "Download songs or sync device music to listen without a connection.",
+                    subtitle = "Like songs and play music on Wi-Fi: they're kept ready offline automatically. You can also download songs or sync device music.",
                     icon = Symbols.CloudOff,
                     modifier = Modifier.fillParentMaxHeight(0.6f),
                 )
@@ -73,6 +74,10 @@ fun OfflineScreen(
         if (downloads.isNotEmpty()) {
             item { Header("Downloaded") }
             items(downloads, key = { "dl_" + it.id }) { TrackRow(track = it, onClick = { onPlay(it, downloads) }) }
+        }
+        if (ready.isNotEmpty()) {
+            item { Header("Ready offline") }
+            items(ready, key = { "ready_" + it.id }) { TrackRow(track = it, onClick = { onPlay(it, ready) }) }
         }
         if (local.isNotEmpty()) {
             item { Header("On this device") }

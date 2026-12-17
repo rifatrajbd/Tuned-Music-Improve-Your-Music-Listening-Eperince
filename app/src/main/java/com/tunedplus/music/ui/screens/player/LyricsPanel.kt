@@ -2,6 +2,22 @@ package com.tunedplus.music.ui.screens.player
 
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -12,7 +28,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,54 +108,99 @@ fun LyricsPanel(
     }
 }
 
+/**
+ * Apple-Music-style motion. The lines aren't one scrolling list: every line has its own spring,
+ * and when the song moves on, the lines below the current one start a little later the further
+ * down they are, so the text flows up in a gentle wave instead of sliding as a block.
+ * Drag to read ahead; the lyrics glide back to the song 3 s after you let go.
+ */
 @Composable
 private fun SyncedLyrics(lyrics: Lyrics, positionMs: Long, align: TextAlign, onSeek: (Long) -> Unit) {
     val lines = lyrics.lines
     val active = remember(positionMs, lines) { lines.indexOfLast { it.startMs in 0..positionMs } }
-    val listState = rememberLazyListState()
+    val count = lines.size + 1 // + the "Lyrics from" credit
 
-    // Follow the song unless the user is reading ahead; resume 3 s after they let go.
-    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    val heights = remember(lines) { mutableStateListOf(*Array(count) { 0 }) }
+    val ys = remember(lines) { List(count) { Animatable(0f) } }
+    var userOffset by remember(lines) { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
     var releasedAt by remember { mutableLongStateOf(0L) }
-    var touched by remember { mutableStateOf(false) }
-    LaunchedEffect(dragged) {
-        if (dragged) touched = true
-        else if (touched) releasedAt = SystemClock.uptimeMillis()
-    }
-    var initial by remember { mutableStateOf(true) }
-    LaunchedEffect(active, dragged) {
-        if (dragged) return@LaunchedEffect
-        val target = active.coerceAtLeast(0)
-        if (initial) {
-            // Opening the lyrics lands straight on the current line, without a long scroll.
-            listState.scrollToItem(target)
-            initial = false
-        } else if (SystemClock.uptimeMillis() - releasedAt > 3000) {
-            listState.animateScrollToItem(target)
-        }
-    }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Top padding puts the item at index 0 of the viewport about a third of the way down.
-        val anchor = maxHeight * 0.3f
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = anchor, bottom = maxHeight * 0.6f),
-        ) {
-            itemsIndexed(lines, key = { i, l -> "$i-${l.startMs}" }) { i, line ->
-                val next = lines.getOrNull(i + 1)?.startMs
-                LyricRow(
-                    line = line,
-                    distance = if (active < 0) i + 1 else abs(i - active),
-                    isActive = i == active,
-                    isPast = i < active,
-                    breakLongEnough = next != null && next - line.startMs > 3000,
-                    align = align,
-                    onClick = { onSeek(line.startMs) },
-                )
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        val anchor = constraints.maxHeight * 0.28f
+        val measured = heights.any { it > 0 }
+        var placedOnce by remember(lines) { mutableStateOf(false) }
+        var lastActive by remember(lines) { mutableIntStateOf(active) }
+
+        LaunchedEffect(active, measured, heights.sum()) {
+            if (!measured) return@LaunchedEffect
+            val focus = active.coerceAtLeast(0)
+            val tops = FloatArray(count)
+            for (i in 1 until count) tops[i] = tops[i - 1] + heights[i - 1]
+            val jump = abs(focus - lastActive) > 6
+            lastActive = focus
+            coroutineScope {
+                for (i in 0 until count) {
+                    val target = anchor - tops[focus] + tops[i]
+                    if (!placedOnce || jump) {
+                        // First show or a big seek: land straight on the current line.
+                        ys[i].snapTo(target)
+                    } else {
+                        launch {
+                            // The wave: lines below the current one leave a little later.
+                            delay(((i - focus + 1).coerceIn(0, 12) * 45).toLong())
+                            ys[i].animateTo(target, spring(dampingRatio = 0.86f, stiffness = 70f))
+                        }
+                    }
+                }
             }
-            item(key = "source") { SourceCredit(lyrics.sourceName, align) }
+            placedOnce = true
+        }
+
+        // Glide back to the song a few seconds after the reader lets go.
+        LaunchedEffect(dragging, releasedAt) {
+            if (dragging || userOffset == 0f) return@LaunchedEffect
+            delay(3000)
+            animate(userOffset, 0f, animationSpec = spring(dampingRatio = 0.9f, stiffness = 60f)) { v, _ -> userOffset = v }
+        }
+
+        Layout(
+            modifier = Modifier
+                .fillMaxSize()
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { d -> userOffset += d },
+                    onDragStarted = { dragging = true },
+                    onDragStopped = { dragging = false; releasedAt = SystemClock.uptimeMillis() },
+                ),
+            content = {
+                lines.forEachIndexed { i, line ->
+                    val next = lines.getOrNull(i + 1)?.startMs
+                    LyricRow(
+                        line = line,
+                        distance = if (active < 0) i + 1 else abs(i - active),
+                        isActive = i == active,
+                        isPast = i < active,
+                        breakLongEnough = next != null && next - line.startMs > 3000,
+                        align = align,
+                        onClick = { userOffset = 0f; onSeek(line.startMs) },
+                        modifier = Modifier.onSizeChanged { heights[i] = it.height },
+                    )
+                }
+                Box(Modifier.onSizeChanged { heights[lines.size] = it.height }) {
+                    SourceCredit(lyrics.sourceName, align)
+                }
+            },
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+            val placeables = measurables.map { it.measure(loose) }
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                val h = constraints.maxHeight
+                placeables.forEachIndexed { i, p ->
+                    val y = ys.getOrNull(i)?.value?.plus(userOffset) ?: return@forEachIndexed
+                    if (y + p.height > -h && y < 2 * h) p.place(0, y.roundToInt())
+                }
+            }
         }
     }
 }
@@ -155,6 +214,7 @@ private fun LyricRow(
     breakLongEnough: Boolean,
     align: TextAlign,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val springy = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
     val alpha by animateFloatAsState(
@@ -172,7 +232,7 @@ private fun LyricRow(
         TextAlign.End -> TransformOrigin(1f, 0.5f)
         else -> TransformOrigin(0.5f, 0.5f)
     }
-    val rowModifier = Modifier
+    val rowModifier = modifier
         .fillMaxWidth()
         .graphicsLayer {
             this.alpha = alpha

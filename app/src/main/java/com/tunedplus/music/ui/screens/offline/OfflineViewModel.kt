@@ -15,7 +15,18 @@ import javax.inject.Inject
 class OfflineViewModel @Inject constructor(
     repository: MusicRepository,
     localSource: LocalMusicSource,
+    cacher: com.tunedplus.music.playback.OfflineCacher,
+    historyDao: com.tunedplus.music.data.db.HistoryDao,
 ) : ViewModel() {
+
+    /** Liked and recently played songs that are fully cached, so they play offline. */
+    val readyOffline: StateFlow<List<Track>> = kotlinx.coroutines.flow.combine(
+        repository.likedSongs,
+        historyDao.recentlyPlayed(),
+        cacher.ready,
+    ) { liked, recent, ready ->
+        (liked + recent.map { it.toTrack() }).distinctBy { it.id }.filter { it.id in ready }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val downloads: StateFlow<List<Track>> = repository.downloadedSongs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

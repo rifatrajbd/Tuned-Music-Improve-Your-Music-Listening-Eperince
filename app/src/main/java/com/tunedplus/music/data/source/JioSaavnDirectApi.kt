@@ -67,6 +67,7 @@ class JioSaavnDirectApi @Inject constructor(
             url = url,
             quality = AudioQuality.from(bitrateKbps = kbps, lossless = false),
             mimeType = "audio/mp4",
+            bitrateKbps = kbps,
         )
     }
 

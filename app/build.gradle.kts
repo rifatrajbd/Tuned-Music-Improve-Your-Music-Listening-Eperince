@@ -26,8 +26,8 @@ android {
         applicationId = "com.tunedplus.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -54,10 +54,10 @@ android {
     buildTypes {
         release {
             // Signed with the real upload keystore when secrets.properties is present; otherwise
-            // falls back to the debug key so a keystore-less clone still builds. Minify is off for
-            // now to avoid R8 stripping NewPipeExtractor's reflection until shrink rules are verified.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // falls back to the debug key so a keystore-less clone still builds. R8 shrinks the
+            // APK; proguard-rules.pro keeps what NewPipeExtractor and its JS engine reach by reflection.
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = if (hasReleaseSigning)
                 signingConfigs.getByName("release")
             else

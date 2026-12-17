@@ -39,6 +39,8 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +60,11 @@ private const val INNERTUNE_URL = "https://github.com/z-huang/InnerTune"
 /** About page: app identity, project links, the libraries Tuned is built on, and a disclaimer. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    updates: com.tunedplus.music.ui.components.UpdateViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+) {
+    val updateStatus by updates.status.collectAsStateWithLifecycle()
     val uri = LocalUriHandler.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -114,12 +120,21 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { uri.openUri(RELEASES_URL) }) {
+                        Button(onClick = updates::checkNow) {
                             Icon(Symbols.SystemUpdate, contentDescription = null, size = 18.dp)
                             Spacer(Modifier.width(8.dp))
                             Text("Check for updates")
                         }
                         OutlinedButton(onClick = { uri.openUri(RELEASES_URL) }) { Text("Changelog") }
+                    }
+                    updateStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
                     }
                 }
             }

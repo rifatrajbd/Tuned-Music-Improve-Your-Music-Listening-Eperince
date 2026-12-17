@@ -118,6 +118,7 @@ class YouTubeSource @Inject constructor(
                 url = audio.url!!,
                 quality = AudioQuality.from(bitrateKbps = kbps(audio), lossless = false),
                 mimeType = audio.format?.mimeType,
+                bitrateKbps = kbps(audio).takeIf { it > 0 },
             )
         }
 

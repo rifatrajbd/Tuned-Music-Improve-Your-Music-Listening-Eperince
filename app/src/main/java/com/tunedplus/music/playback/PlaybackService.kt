@@ -25,7 +25,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
 import com.tunedplus.music.data.repository.MusicRepository
 import com.tunedplus.music.data.settings.SettingsStore
 import com.tunedplus.music.playback.audio.EqProfile
@@ -57,7 +57,7 @@ import kotlin.math.sin
  */
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
     @Inject lateinit var okHttpClient: OkHttpClient
     @Inject lateinit var cache: SimpleCache
@@ -65,8 +65,10 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var repository: MusicRepository
     @Inject lateinit var queueStore: PlaybackQueueStore
     @Inject lateinit var effects: PlaybackEffects
+    @Inject lateinit var dataSources: MediaDataSources
+    @Inject lateinit var autoLibrary: AutoLibrary
 
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
     private var player: ExoPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val processor = TunedAudioProcessor()
@@ -79,17 +81,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val upstream = OkHttpDataSource.Factory(okHttpClient)
-        // Queue items carry tuned://track?id=… URIs; the real stream is looked up here, only
-        // when ExoPlayer opens the item. The cache sits outside the resolver, so it is keyed by
-        // the stable tuned:// URI and a cache hit needs no network lookup at all.
-        val resolving = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, upstream)) { spec ->
-            resolveSpec(spec)
-        }
-        val cacheReadWrite = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(resolving)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // Shared with the offline cacher: tuned:// URIs, resolved lazily, cached by song id.
+        val cacheReadWrite = dataSources.cacheFactory
 
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -133,6 +126,44 @@ class PlaybackService : MediaSessionService() {
         val f = Fades(exo); fades = f
         exo.addListener(f)
 
+        // Publish the decoded format for the player's stream-info sheet.
+        effects.loudness = { processor.measuredLufs }
+        exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                fun Int.known() = takeIf { it != androidx.media3.common.Format.NO_VALUE && it > 0 }
+                val bits = when (format.pcmEncoding) {
+                    C.ENCODING_PCM_16BIT -> 16
+                    C.ENCODING_PCM_24BIT -> 24
+                    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
+                    C.ENCODING_PCM_8BIT -> 8
+                    else -> null
+                }
+                effects.format.value = com.tunedplus.music.playback.AudioFormatInfo(
+                    mimeType = format.sampleMimeType,
+                    codecs = format.codecs,
+                    sampleRateHz = format.sampleRate.known(),
+                    channels = format.channelCount.known(),
+                    bitrateKbps = (format.averageBitrate.known() ?: format.bitrate.known())?.div(1000),
+                    bitDepth = bits,
+                    decoderName = effects.format.value?.decoderName,
+                )
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                effects.format.value = effects.format.value?.copy(decoderName = decoderName)
+                    ?: com.tunedplus.music.playback.AudioFormatInfo(null, null, null, null, null, null, decoderName)
+            }
+        })
+
         scope.launch {
             var lastEq: String? = null
             settings.settings.collect { s ->
@@ -156,31 +187,61 @@ class PlaybackService : MediaSessionService() {
         )
 
         player = exo
-        mediaSession = MediaSession.Builder(this, FadingPlayer(exo))
+        // A library session: the app's own controller plus Android Auto's browse tree.
+        val sessionPlayer = FadingPlayer(exo)
+        mediaSession = MediaLibrarySession.Builder(this, sessionPlayer, autoLibrary)
             .setSessionActivity(openApp)
             .build()
+
+        // Home screen widget: follows the song and play state.
+        com.tunedplus.music.widget.TunedWidget.player = sessionPlayer
+        exo.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_MEDIA_METADATA_CHANGED,
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    )
+                ) updateWidget()
+            }
+        })
+        updateWidget()
+    }
+
+    private var widgetArtUri: android.net.Uri? = null
+    private var widgetArt: android.graphics.Bitmap? = null
+
+    private fun updateWidget() {
+        val exo = player ?: return
+        val md = exo.mediaMetadata
+        fun push() = com.tunedplus.music.widget.TunedWidget.update(
+            this,
+            com.tunedplus.music.widget.TunedWidget.State(
+                title = md.title?.toString() ?: exo.currentMediaItem?.mediaMetadata?.title?.toString(),
+                artist = md.artist?.toString(),
+                art = widgetArt,
+                isPlaying = exo.isPlaying,
+            ),
+        )
+        val uri = md.artworkUri
+        if (uri != widgetArtUri) {
+            widgetArtUri = uri
+            widgetArt = null
+            if (uri != null) scope.launch {
+                val result = coil.Coil.imageLoader(this@PlaybackService).execute(
+                    coil.request.ImageRequest.Builder(this@PlaybackService).data(uri).size(256).allowHardware(false).build()
+                )
+                val bmp = ((result as? coil.request.SuccessResult)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                if (bmp != null && uri == widgetArtUri) {
+                    widgetArt = com.tunedplus.music.widget.TunedWidget.roundedCover(bmp)
+                    updateWidget()
+                }
+            }
+        }
+        push()
     }
 
     /** Runs on ExoPlayer's loading thread, so blocking here is fine. */
-    private fun resolveSpec(spec: DataSpec): DataSpec {
-        val id = PlaybackQueueStore.idFrom(spec.uri) ?: return spec
-        try {
-            runBlocking { repository.localPath(id) }?.let { path ->
-                return spec.withUri(android.net.Uri.parse("file://$path"))
-            }
-            val track = queueStore.track(id) ?: throw IOException("Unknown track $id")
-            val stream = queueStore.cachedStream(id)
-                ?: runBlocking { repository.resolveStream(track, effects.streamQuality()) }
-                    .also { queueStore.putStream(id, it) }
-            val resolved = spec.withUri(android.net.Uri.parse(stream.url))
-            return if (stream.headers.isEmpty()) resolved else resolved.withAdditionalHeaders(stream.headers)
-        } catch (e: IOException) {
-            throw e
-        } catch (e: Exception) {
-            throw IOException("Couldn't resolve a stream for $id", e)
-        }
-    }
-
     // ---- fades ---------------------------------------------------------------------------------
 
     private var fades: Fades? = null
@@ -313,7 +374,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // "Stop music on task clear" — stop and tear down when the app is swiped away.
@@ -325,6 +386,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        com.tunedplus.music.widget.TunedWidget.reset(this)
         fades?.release()
         scope.cancel()
         mediaSession?.run {

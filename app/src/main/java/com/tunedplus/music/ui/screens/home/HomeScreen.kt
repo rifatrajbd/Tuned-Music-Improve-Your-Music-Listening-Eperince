@@ -1,5 +1,6 @@
 package com.tunedplus.music.ui.screens.home
 
+import com.tunedplus.music.ui.components.rememberArtworkUrl
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -150,7 +151,7 @@ private fun HeroRow(section: HomeSection, onPlay: (Track, List<Track>) -> Unit) 
                 .clickable { onPlay(track, tracks) },
         ) {
             AsyncImage(
-                model = track.thumbnailUrl,
+                model = rememberArtworkUrl(track),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -201,7 +202,7 @@ private fun HomeRow(section: HomeSection, onPlay: (Track, List<Track>) -> Unit, 
                     .clickable { onPlay(track, section.tracks) },
             ) {
                 AsyncImage(
-                    model = track.thumbnailUrl,
+                    model = rememberArtworkUrl(track),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

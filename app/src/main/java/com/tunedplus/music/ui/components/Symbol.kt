@@ -86,6 +86,15 @@ object Symbols {
     val SystemUpdate = Symbol("system_update")
     val Tune = Symbol("tune")
     val Verified = Symbol("verified")
+    val Delete = Symbol("delete")
+    val Edit = Symbol("edit")
+    val MoreVert = Symbol("more_vert")
+    val NewReleases = Symbol("new_releases")
+    val OfflinePin = Symbol("offline_pin")
+    val PlaylistAdd = Symbol("playlist_add", mirrorInRtl = true)
+    val PlaylistPlay = Symbol("playlist_play", mirrorInRtl = true)
+    val Restore = Symbol("restore")
+    val Upload = Symbol("upload")
 }
 
 private val SymbolsOutlined = FontFamily(Font(R.font.material_symbols_rounded))

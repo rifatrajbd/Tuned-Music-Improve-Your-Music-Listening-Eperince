@@ -32,7 +32,9 @@ object Routes {
     const val STATS = "stats"
     const val ARTIST = "artist/{name}"
     const val ALBUM = "album/{name}"
+    const val PLAYLIST = "playlist/{id}"
 
     fun artist(name: String) = "artist/" + java.net.URLEncoder.encode(name, "UTF-8")
     fun album(name: String) = "album/" + java.net.URLEncoder.encode(name, "UTF-8")
+    fun playlist(id: Long) = "playlist/$id"
 }

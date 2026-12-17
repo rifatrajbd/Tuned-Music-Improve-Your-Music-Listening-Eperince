@@ -24,6 +24,7 @@ class TunedApp : Application() {
     @Inject lateinit var okHttpClient: OkHttpClient
     @Inject lateinit var remoteConfig: RemoteConfigRepository
     @Inject lateinit var settings: SettingsStore
+    @Inject lateinit var offlineCacher: com.tunedplus.music.playback.OfflineCacher
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -50,6 +51,10 @@ class TunedApp : Application() {
                     )
                 }
         }
+
+        // Smart offline: cache liked and recent songs on Wi-Fi.
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        offlineCacher.start()
 
         // Pull remote config early so source URLs / enable-flags / update info are fresh.
         appScope.launch { remoteConfig.refresh() }

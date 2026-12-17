@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,7 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Compact player docked above the navigation bar; tap to expand into Now Playing.
  * Pixel-style: a fully rounded container, a play button that morphs from circle (paused) to
- * squircle (playing), and a wavy progress line that only waves while music plays.
+ * squircle (playing), and a slim rounded progress line.
  */
 @Composable
 fun MiniPlayer(
@@ -61,7 +63,7 @@ fun MiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AsyncImage(
-                    model = track.thumbnailUrl,
+                    model = rememberArtworkUrl(track),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -104,15 +106,18 @@ fun MiniPlayer(
             // Collected here so only this bar recomposes with playback progress.
             val positionMs by positionFlow.collectAsStateWithLifecycle()
             val duration = track.durationMs
-            LinearWavyProgressIndicator(
+            LinearProgressIndicator(
                 progress = {
                     if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 },
-                amplitude = { if (isPlaying) 1f else 0f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 2.dp, bottom = 10.dp),
+                    .padding(top = 4.dp, bottom = 12.dp)
+                    .height(4.dp),
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
             )
         }
     }

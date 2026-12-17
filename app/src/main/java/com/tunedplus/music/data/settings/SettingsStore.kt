@@ -35,8 +35,8 @@ data class TunedSettings(
     val pureBlack: Boolean = false,
     val defaultTab: DefaultTab = DefaultTab.HOME,
     val gridBig: Boolean = false,
-    val lyricsPosition: LyricsPosition = LyricsPosition.CENTER,
-    val squigglySlider: Boolean = true,
+    val lyricsPosition: LyricsPosition = LyricsPosition.LEFT,
+    val squigglySlider: Boolean = false,
     // Content — ISO codes, or ContentLocales.SYSTEM_DEFAULT to follow the device locale.
     val contentLanguage: String = ContentLocales.SYSTEM_DEFAULT,
     val contentCountry: String = ContentLocales.SYSTEM_DEFAULT,
@@ -56,6 +56,8 @@ data class TunedSettings(
     val dataSaverOnMobile: Boolean = false,
     /** On Wi-Fi (unmetered) always request the highest quality, whatever [audioQuality] says. */
     val bestOnWifi: Boolean = true,
+    /** On Wi-Fi, keep recent liked and played songs cached so they play offline. */
+    val autoOffline: Boolean = true,
     /** AutoEq headphone correction: model name and its ParametricEQ.txt text ("" = off). */
     val eqProfileName: String = "",
     val eqProfileText: String = "",
@@ -107,8 +109,8 @@ class SettingsStore @Inject constructor(
             pureBlack = this[KEY_PURE_BLACK] ?: false,
             defaultTab = enum(KEY_DEFAULT_TAB, DefaultTab.HOME),
             gridBig = this[KEY_GRID_BIG] ?: false,
-            lyricsPosition = enum(KEY_LYRICS_POS, LyricsPosition.CENTER),
-            squigglySlider = this[KEY_SQUIGGLY] ?: true,
+            lyricsPosition = enum(KEY_LYRICS_POS, LyricsPosition.LEFT),
+            squigglySlider = this[KEY_SQUIGGLY] ?: false,
             contentLanguage = this[KEY_LANG] ?: ContentLocales.SYSTEM_DEFAULT,
             contentCountry = this[KEY_COUNTRY] ?: ContentLocales.SYSTEM_DEFAULT,
             hideExplicit = this[KEY_HIDE_EXPLICIT] ?: false,
@@ -122,6 +124,7 @@ class SettingsStore @Inject constructor(
             fadeOnPause = this[KEY_FADE_PAUSE] ?: true,
             dataSaverOnMobile = this[KEY_DATA_SAVER] ?: false,
             bestOnWifi = this[KEY_BEST_ON_WIFI] ?: true,
+            autoOffline = this[KEY_AUTO_OFFLINE] ?: true,
             eqProfileName = this[KEY_EQ_NAME] ?: "",
             eqProfileText = this[KEY_EQ_TEXT] ?: "",
             stopOnTaskClear = this[KEY_STOP_TASK] ?: false,
@@ -137,6 +140,50 @@ class SettingsStore @Inject constructor(
             onboardingDone = this[KEY_ONBOARDING] ?: false,
             favoriteGenres = this[KEY_GENRES] ?: emptySet(),
         )
+    }
+
+    /** Every stored setting as JSON, tagged with its type, for backups. */
+    suspend fun exportJson(): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        context.dataStore.data.first().asMap().forEach { (key, value) ->
+            val (type, v) = when (value) {
+                is Boolean -> "b" to value
+                is Int -> "i" to value
+                is Long -> "l" to value
+                is Float -> "f" to value.toDouble()
+                is Double -> "d" to value
+                is String -> "s" to value
+                is Set<*> -> "ss" to org.json.JSONArray(value.map { it.toString() })
+                else -> return@forEach
+            }
+            out.put(key.name, org.json.JSONObject().put("t", type).put("v", v))
+        }
+        return out
+    }
+
+    /** Restore settings saved by [exportJson]; unknown or malformed entries are skipped. */
+    suspend fun importJson(json: org.json.JSONObject) {
+        context.dataStore.edit { prefs ->
+            json.keys().forEach { name ->
+                val e = json.optJSONObject(name) ?: return@forEach
+                runCatching {
+                    when (e.getString("t")) {
+                        "b" -> prefs[androidx.datastore.preferences.core.booleanPreferencesKey(name)] = e.getBoolean("v")
+                        "i" -> prefs[androidx.datastore.preferences.core.intPreferencesKey(name)] = e.getInt("v")
+                        "l" -> prefs[androidx.datastore.preferences.core.longPreferencesKey(name)] = e.getLong("v")
+                        "f" -> prefs[androidx.datastore.preferences.core.floatPreferencesKey(name)] = e.getDouble("v").toFloat()
+                        "d" -> prefs[androidx.datastore.preferences.core.doublePreferencesKey(name)] = e.getDouble("v")
+                        "s" -> prefs[androidx.datastore.preferences.core.stringPreferencesKey(name)] = e.getString("v")
+                        "ss" -> {
+                            val arr = e.getJSONArray("v")
+                            prefs[androidx.datastore.preferences.core.stringSetPreferencesKey(name)] =
+                                (0 until arr.length()).map { arr.getString(it) }.toSet()
+                        }
+                    }
+                }
+            }
+        }
+        _settings.value = context.dataStore.data.first().toSettings()
     }
 
     private fun set(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit, update: (TunedSettings) -> TunedSettings) {
@@ -164,6 +211,7 @@ class SettingsStore @Inject constructor(
     fun setFadeOnPause(v: Boolean) = set({ it[KEY_FADE_PAUSE] = v }) { it.copy(fadeOnPause = v) }
     fun setDataSaverOnMobile(v: Boolean) = set({ it[KEY_DATA_SAVER] = v }) { it.copy(dataSaverOnMobile = v) }
     fun setBestOnWifi(v: Boolean) = set({ it[KEY_BEST_ON_WIFI] = v }) { it.copy(bestOnWifi = v) }
+    fun setAutoOffline(v: Boolean) = set({ it[KEY_AUTO_OFFLINE] = v }) { it.copy(autoOffline = v) }
     fun setEqProfile(name: String, text: String) = set({ it[KEY_EQ_NAME] = name; it[KEY_EQ_TEXT] = text }) {
         it.copy(eqProfileName = name, eqProfileText = text)
     }
@@ -208,6 +256,7 @@ class SettingsStore @Inject constructor(
         private val KEY_FADE_PAUSE = booleanPreferencesKey("fade_on_pause")
         private val KEY_DATA_SAVER = booleanPreferencesKey("data_saver_mobile")
         private val KEY_BEST_ON_WIFI = booleanPreferencesKey("best_on_wifi")
+        private val KEY_AUTO_OFFLINE = booleanPreferencesKey("auto_offline")
         private val KEY_EQ_NAME = stringPreferencesKey("eq_profile_name")
         private val KEY_EQ_TEXT = stringPreferencesKey("eq_profile_text")
         private val KEY_MAX_CACHE = intPreferencesKey("max_cache_mb")

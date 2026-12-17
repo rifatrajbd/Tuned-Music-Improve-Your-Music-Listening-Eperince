@@ -1,7 +1,7 @@
 package com.tunedplus.music.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ListItem
@@ -27,18 +27,23 @@ fun TrackRow(
     highlighted: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val longPress = com.tunedplus.music.ui.screens.playlist.LocalTrackLongPress.current
     ListItem(
         // Rounded, inset rows like Pixel lists: the ripple and the "now playing" highlight are pills.
         modifier = modifier
             .padding(horizontal = 8.dp)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = longPress?.let { handler -> { handler(track) } },
+                onLongClickLabel = "Add to playlist",
+            ),
         colors = ListItemDefaults.colors(
             containerColor = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         ),
         leadingContent = {
             AsyncImage(
-                model = track.thumbnailUrl,
+                model = rememberArtworkUrl(track),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
