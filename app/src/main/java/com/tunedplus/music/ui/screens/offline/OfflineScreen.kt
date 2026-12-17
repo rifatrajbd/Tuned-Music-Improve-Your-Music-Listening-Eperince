@@ -33,7 +33,10 @@ fun OfflineScreen(
 ) {
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val local by viewModel.localTracks.collectAsStateWithLifecycle()
-    val ready by viewModel.readyOffline.collectAsStateWithLifecycle()
+    // Auto-cached songs are a safety net, not a library: list them only when there's no
+    // connection, so the tab normally shows just your downloads and device music.
+    val cached by viewModel.readyOffline.collectAsStateWithLifecycle()
+    val ready = if (isOnline) emptyList() else cached
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
@@ -65,7 +68,7 @@ fun OfflineScreen(
             item {
                 EmptyState(
                     title = if (isOnline) "No offline music yet" else "You're offline",
-                    subtitle = "Like songs and play music on Wi-Fi: they're kept ready offline automatically. You can also download songs or sync device music.",
+                    subtitle = if (isOnline) "Download songs from the player, or sync music on this device." else "Downloaded songs and music on this device will show here.",
                     icon = Symbols.CloudOff,
                     modifier = Modifier.fillParentMaxHeight(0.6f),
                 )
@@ -76,7 +79,7 @@ fun OfflineScreen(
             items(downloads, key = { "dl_" + it.id }) { TrackRow(track = it, onClick = { onPlay(it, downloads) }) }
         }
         if (ready.isNotEmpty()) {
-            item { Header("Ready offline") }
+            item { Header("Also playable offline") }
             items(ready, key = { "ready_" + it.id }) { TrackRow(track = it, onClick = { onPlay(it, ready) }) }
         }
         if (local.isNotEmpty()) {

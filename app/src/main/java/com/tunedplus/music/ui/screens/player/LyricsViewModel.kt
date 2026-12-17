@@ -45,7 +45,7 @@ class LyricsViewModel @Inject constructor(
             if (cached != null) {
                 // Re-fetch cached misses after a day; a song may gain lyrics on LrcLib later.
                 val missExpired = cached.content.isEmpty() &&
-                    System.currentTimeMillis() - cached.fetchedAt > MISS_TTL_MS
+                    (System.currentTimeMillis() - cached.fetchedAt > MISS_TTL_MS || cached.fetchedAt < BETTER_MATCHING_SINCE)
                 if (!missExpired) {
                     _state.value = cached.toUiState()
                     return@launch
@@ -81,5 +81,7 @@ class LyricsViewModel @Inject constructor(
 
     companion object {
         private const val MISS_TTL_MS = 24 * 60 * 60 * 1000L
+        /** Misses saved before YouTube titles were cleaned up (0.8.3) get one more try. */
+        private const val BETTER_MATCHING_SINCE = 1_797_552_000_000L // 2026-12-18
     }
 }

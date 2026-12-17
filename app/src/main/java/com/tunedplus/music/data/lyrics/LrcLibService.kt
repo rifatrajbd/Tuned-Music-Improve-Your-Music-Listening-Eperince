@@ -2,7 +2,9 @@ package com.tunedplus.music.data.lyrics
 
 import com.tunedplus.music.core.model.LyricLine
 import com.tunedplus.music.core.model.Lyrics
+import com.tunedplus.music.core.model.SourceType
 import com.tunedplus.music.core.model.Track
+import com.tunedplus.music.data.artwork.ArtworkResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -36,24 +38,40 @@ class LrcLibService @Inject constructor(
         .build()
 
     suspend fun fetch(track: Track): Lyrics? = withContext(Dispatchers.IO) {
+        val (title, artist) = searchTerms(track)
+        if (title.isBlank()) return@withContext null
+        val durationS = track.durationMs / 1000
         val getUrl = buildString {
             append("https://lrclib.net/api/get?")
-            append("track_name=").append(track.title.enc())
-            append("&artist_name=").append(track.artistName.enc())
-            track.albumTitle?.let { append("&album_name=").append(it.enc()) }
-            if (track.durationMs > 0) append("&duration=").append(track.durationMs / 1000)
+            append("track_name=").append(title.enc())
+            append("&artist_name=").append(artist.enc())
+            // YouTube "albums" are channel names; only real album titles help the exact match.
+            if (track.source != SourceType.YOUTUBE_MUSIC) track.albumTitle?.let { append("&album_name=").append(it.enc()) }
+            if (durationS > 0) append("&duration=").append(durationS)
         }
-        val searchUrl =
-            "https://lrclib.net/api/search?track_name=${track.title.enc()}&artist_name=${track.artistName.enc()}"
+        val searchUrl = "https://lrclib.net/api/search?track_name=${title.enc()}&artist_name=${artist.enc()}"
+        val looseUrl = "https://lrclib.net/api/search?q=${"$artist $title".trim().enc()}"
 
-        // Race both endpoints; prefer the exact hit, fall back to the first search result.
+        // Race all three; prefer the exact hit, then the best search result.
         coroutineScope {
-            val exact = async { get(getUrl) }
-            val fuzzy = async { get(searchUrl)?.let { firstFromSearch(it) } }
-            val body = exact.await() ?: fuzzy.await() ?: return@coroutineScope null
-            fuzzy.cancel()
-            parse(body)
+            val exact = async { get(getUrl)?.let(::parse) }
+            val fuzzy = async { get(searchUrl)?.let { best(it, durationS) }?.let(::parse) }
+            val loose = async { get(looseUrl)?.let { best(it, durationS) }?.let(::parse) }
+            val found = exact.await() ?: fuzzy.await() ?: loose.await()
+            fuzzy.cancel(); loose.cancel()
+            found
         }
+    }
+
+    /**
+     * Title and artist to search with. YouTube videos are titled "Artist - Title (Official
+     * Video)" and uploaded by "Artist - Topic"/"ArtistVEVO", which LrcLib never matches as-is.
+     */
+    private fun searchTerms(track: Track): Pair<String, String> {
+        val looksLikeVideo = track.source == SourceType.YOUTUBE_MUSIC ||
+            Regex("""\s[-–—|]\s|\((?:official|lyric|video|audio)""", RegexOption.IGNORE_CASE).containsMatchIn(track.title)
+        if (!looksLikeVideo) return track.title to track.artistName
+        return ArtworkResolver.cleanYouTubeTitle(track.title, track.artistName)
     }
 
     private fun parse(body: String): Lyrics? {
@@ -69,11 +87,28 @@ class LrcLibService @Inject constructor(
         }
     }
 
-    /** Search returns an array; take the first result's JSON object as the body to parse. */
-    private fun firstFromSearch(body: String): String? = runCatching {
-        val arr = json.parseToJsonElement(body)
-        val first = (arr as? kotlinx.serialization.json.JsonArray)?.firstOrNull() ?: return null
-        first.toString()
+    /**
+     * Search returns an array: pick the result whose length matches the song (so a live or
+     * extended version doesn't win) and that has synced lyrics.
+     */
+    private fun best(body: String, durationS: Long): String? = runCatching {
+        val arr = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonArray ?: return null
+        arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+            .filter { o ->
+                val synced = o["syncedLyrics"]?.jsonPrimitive?.contentOrNull()
+                val plain = o["plainLyrics"]?.jsonPrimitive?.contentOrNull()
+                !synced.isNullOrBlank() || !plain.isNullOrBlank()
+            }
+            .maxByOrNull { o ->
+                var score = 0.0
+                if (!o["syncedLyrics"]?.jsonPrimitive?.contentOrNull().isNullOrBlank()) score += 2
+                val d = o["duration"]?.jsonPrimitive?.content?.toDoubleOrNull()
+                if (durationS > 0 && d != null) {
+                    val diff = kotlin.math.abs(d - durationS)
+                    score += when { diff <= 3 -> 3.0; diff <= 10 -> 1.0; diff > 30 -> -3.0; else -> 0.0 }
+                }
+                score
+            }?.toString()
     }.getOrNull()
 
     private fun get(url: String): String? = runCatching {
