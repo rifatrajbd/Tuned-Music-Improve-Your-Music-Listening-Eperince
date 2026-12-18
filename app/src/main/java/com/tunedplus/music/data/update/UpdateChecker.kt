@@ -162,26 +162,33 @@ class UpdateChecker @Inject constructor(
      * shared on mobile networks), so when it refuses, read the version from the redirect of the
      * plain "latest release" page instead; release APKs are always named Tuned-<version>.apk.
      */
-    private suspend fun fetchLatest(): UpdateInfo? =
-        try {
-            fetchFromApi()
+    private suspend fun fetchLatest(): UpdateInfo? {
+        // The release page's redirect has no request limit, so it decides whether there is an
+        // update; the API (limited) is only asked for the release notes when there is one.
+        val tag = try {
+            latestTag()
         } catch (e: java.io.IOException) {
-            fetchFromRedirect() ?: throw e
+            return fetchFromApi() // page unreachable: the API alone (throws if that fails too)
         }
+        val version = tag.removePrefix("v")
+        if (!isNewer(version, BuildConfig.VERSION_NAME)) return null // up to date
+        return runCatching { fetchFromApi() }.getOrNull()?.takeIf { it.version == version }
+            ?: UpdateInfo(
+                version = version,
+                notes = "",
+                apkUrl = "https://github.com/$REPO/releases/download/$tag/Tuned-$version.apk",
+                pageUrl = "https://github.com/$REPO/releases/tag/$tag",
+            )
+    }
 
-    private suspend fun fetchFromRedirect(): UpdateInfo? = withContext(Dispatchers.IO) {
+    /** The latest release's tag, e.g. "v0.8.4", from where /releases/latest redirects. */
+    private suspend fun latestTag(): String = withContext(Dispatchers.IO) {
         val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
         val request = Request.Builder().url("https://github.com/$REPO/releases/latest").head().build()
-        val location = noRedirects.newCall(request).execute().use { it.header("Location") } ?: return@withContext null
-        val tag = location.substringAfterLast("/tag/", "").takeIf { it.isNotBlank() } ?: return@withContext null
-        val version = tag.removePrefix("v")
-        if (!isNewer(version, BuildConfig.VERSION_NAME)) return@withContext null
-        UpdateInfo(
-            version = version,
-            notes = "",
-            apkUrl = "https://github.com/$REPO/releases/download/$tag/Tuned-$version.apk",
-            pageUrl = "https://github.com/$REPO/releases/tag/$tag",
-        )
+        val location = noRedirects.newCall(request).execute().use { it.header("Location") }
+            ?: throw java.io.IOException("GitHub sent no release")
+        location.substringAfterLast("/tag/", "").takeIf { it.isNotBlank() }
+            ?: throw java.io.IOException("GitHub sent no release")
     }
 
     private suspend fun fetchFromApi(): UpdateInfo? = withContext(Dispatchers.IO) {
