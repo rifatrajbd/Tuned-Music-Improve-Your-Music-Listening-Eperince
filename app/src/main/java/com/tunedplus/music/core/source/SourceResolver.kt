@@ -102,9 +102,18 @@ class SourceResolver @Inject constructor(
         return emptyList()
     }
 
-    /** Find the equivalent of [track] on another source by searching for title + artist. */
+    /**
+     * Find the equivalent of [track] on another source by searching for title + artist.
+     *
+     * The top search hit is often not the song itself but a re-upload of it: "sped up",
+     * "nightcore", "slowed + reverb", "8D", a cover. Playing one of those makes the song run
+     * fast or sound wrong, so those are skipped unless the original is one, and a candidate whose
+     * length is clearly off (a sped-up copy is 10–30% shorter) is rejected. Among the rest the
+     * closest length and a matching artist win.
+     */
     private suspend fun MusicSource.rematch(track: Track): Track? = runCatching {
-        search("${track.title} ${track.artistName}").tracks.firstOrNull()
+        val hits = search("${track.title} ${track.artistName}").tracks.take(10)
+        pickMatch(track, hits)
     }.getOrNull()
 
     private fun List<Track>.dedupTracks(): List<Track> {
@@ -114,6 +123,52 @@ class SourceResolver @Inject constructor(
 
     companion object {
         private const val TAG = "SourceResolver"
+
+        /** Re-uploads that change the speed, pitch or performance of a song. */
+        private val ALTERED = listOf(
+            "sped up", "speed up", "spedup", "nightcore", "slowed", "reverb", "8d", "bass boosted",
+            "daycore", "pitched", "chipmunk", "1.25x", "1.5x", "x1.25", "x1.5",
+            "remix", "cover", "karaoke", "instrumental", "lofi", "lo-fi", "live", "acoustic",
+            "mashup", "tiktok version", "extended", "loop",
+        ).map { Regex("""(?<![\p{L}\p{N}])${Regex.escape(it)}(?![\p{L}\p{N}])""") }
+
+        private fun altered(text: String) = ALTERED.filter { it.containsMatchIn(text) }.map { it.pattern }.toSet()
+
+        private fun words(s: String) = s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 1 }.toSet()
+
+        /** The best stand-in for [original] among [hits], or null if none is the same recording. */
+        internal fun pickMatch(original: Track, hits: List<Track>): Track? {
+            val wanted = altered("${original.title} ${original.albumTitle.orEmpty()}".lowercase())
+            val titleWords = words(original.title)
+            val artistWords = words(original.artistName)
+
+            return hits.mapIndexedNotNull { index, hit ->
+                // A variant the original isn't (e.g. "sped up" when the original is the plain song).
+                if ((altered("${hit.title} ${hit.albumTitle.orEmpty()}".lowercase()) - wanted).isNotEmpty()) {
+                    return@mapIndexedNotNull null
+                }
+                var score = -index * 0.2
+                if (original.durationMs > 0 && hit.durationMs > 0) {
+                    val shorter = original.durationMs - hit.durationMs
+                    // Clearly shorter: a sped-up copy or a cut. (Music videos run longer, with
+                    // intros and outros, so a longer match only scores lower.)
+                    if (shorter > 10_000 && shorter > original.durationMs * 0.08) return@mapIndexedNotNull null
+                    val diff = kotlin.math.abs(shorter)
+                    score += when {
+                        diff <= 3_000 -> 3.0
+                        diff <= 8_000 -> 1.5
+                        diff <= 45_000 -> 0.0
+                        else -> -2.0
+                    }
+                }
+                val hitWords = words("${hit.title} ${hit.artistName}")
+                if (artistWords.isNotEmpty() && artistWords.any { it in hitWords }) score += 2.0
+                if (titleWords.isNotEmpty()) score += 2.0 * titleWords.count { it in hitWords } / titleWords.size
+                hit to score
+            }.maxByOrNull { it.second }?.first
+        }
+
+
         val PRIORITY_DEFAULTS = mapOf(
             SourceType.QOBUZ to 100,        // highest fidelity first
             SourceType.TIDAL to 90,
