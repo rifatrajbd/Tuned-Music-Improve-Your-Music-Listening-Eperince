@@ -65,8 +65,15 @@ class SourceResolver @Inject constructor(
      */
     suspend fun resolveStream(track: Track, preferred: AudioQuality): StreamInfo {
         val ordered = buildList {
-            active.firstOrNull { it.type == track.source }?.let { add(it) }
-            addAll(active.filter { it.type != track.source })
+            // A YouTube song (a search hit, or one the radio added) at HD or better: play the
+            // studio recording from JioSaavn (320 kbps) when it has the same song, YouTube after.
+            if (track.source == SourceType.YOUTUBE_MUSIC &&
+                preferred.approxBitrateKbps >= AudioQuality.HIGH.approxBitrateKbps
+            ) {
+                active.firstOrNull { it.type == SourceType.JIOSAAVN }?.let { add(it) }
+            }
+            active.firstOrNull { it.type == track.source }?.let { if (it !in this) add(it) }
+            addAll(active.filter { it !in this })
         }
 
         var lastError: Throwable? = null
@@ -112,8 +119,14 @@ class SourceResolver @Inject constructor(
      * closest length and a matching artist win.
      */
     private suspend fun MusicSource.rematch(track: Track): Track? = runCatching {
-        val hits = search("${track.title} ${track.artistName}").tracks.take(10)
-        pickMatch(track, hits)
+        // YouTube titles are "Artist - Song (Official Video)": search for the song itself.
+        val (title, artist) = if (track.source == SourceType.YOUTUBE_MUSIC) {
+            com.tunedplus.music.data.artwork.ArtworkResolver.cleanYouTubeTitle(track.title, track.artistName)
+        } else track.title to track.artistName
+        val original = track.copy(title = title, artistName = artist)
+        val hits = search("$title $artist").tracks.take(10)
+        // A music video runs longer than the song (intro, skits), so allow a much shorter match.
+        pickMatch(original, hits, shorterAllowed = if (track.source == SourceType.YOUTUBE_MUSIC) 0.3 else 0.08)
     }.getOrNull()
 
     private fun List<Track>.dedupTracks(): List<Track> {
@@ -137,7 +150,7 @@ class SourceResolver @Inject constructor(
         private fun words(s: String) = s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.length > 1 }.toSet()
 
         /** The best stand-in for [original] among [hits], or null if none is the same recording. */
-        internal fun pickMatch(original: Track, hits: List<Track>): Track? {
+        internal fun pickMatch(original: Track, hits: List<Track>, shorterAllowed: Double = 0.08): Track? {
             val wanted = altered("${original.title} ${original.albumTitle.orEmpty()}".lowercase())
             val titleWords = words(original.title)
             val artistWords = words(original.artistName)
@@ -152,7 +165,7 @@ class SourceResolver @Inject constructor(
                     val shorter = original.durationMs - hit.durationMs
                     // Clearly shorter: a sped-up copy or a cut. (Music videos run longer, with
                     // intros and outros, so a longer match only scores lower.)
-                    if (shorter > 10_000 && shorter > original.durationMs * 0.08) return@mapIndexedNotNull null
+                    if (shorter > 10_000 && shorter > original.durationMs * shorterAllowed) return@mapIndexedNotNull null
                     val diff = kotlin.math.abs(shorter)
                     score += when {
                         diff <= 3_000 -> 3.0
@@ -162,8 +175,11 @@ class SourceResolver @Inject constructor(
                     }
                 }
                 val hitWords = words("${hit.title} ${hit.artistName}")
+                // Most of the song's title has to be there: never swap in a different song.
+                val coverage = if (titleWords.isEmpty()) 1.0 else titleWords.count { it in hitWords }.toDouble() / titleWords.size
+                if (coverage < 0.6) return@mapIndexedNotNull null
                 if (artistWords.isNotEmpty() && artistWords.any { it in hitWords }) score += 2.0
-                if (titleWords.isNotEmpty()) score += 2.0 * titleWords.count { it in hitWords } / titleWords.size
+                score += 2.0 * coverage
                 hit to score
             }.maxByOrNull { it.second }?.first
         }

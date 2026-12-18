@@ -139,12 +139,22 @@ class JioSaavnDirectApi @Inject constructor(
         )
     }
 
+    /**
+     * JioSaavn's own "you might also like" for a song: about 15 songs in the same language and
+     * mood. Only the app context (`ctx=android`) answers this; the web context returns nothing.
+     */
+    fun recommendations(songId: String): List<Track> {
+        val root = call("reco.getreco", "pid" to songId, ctx = "android")
+        val list = root.obj()?.get(songId)?.arr() ?: root.arr()
+        return list.orEmpty().mapNotNull { it.obj()?.toTrack() }
+    }
+
     // ---- internals ------------------------------------------------------------------------------
 
-    private fun call(method: String, vararg params: Pair<String, String>): JsonElement {
+    private fun call(method: String, vararg params: Pair<String, String>, ctx: String = "web6dot0"): JsonElement {
         val url = buildString {
             append("https://www.jiosaavn.com/api.php?__call=").append(method)
-            append("&_format=json&_marker=0&ctx=web6dot0&api_version=4")
+            append("&_format=json&_marker=0&ctx=").append(ctx).append("&api_version=4")
             params.forEach { (k, v) -> append('&').append(k).append('=').append(java.net.URLEncoder.encode(v, "UTF-8")) }
         }
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()

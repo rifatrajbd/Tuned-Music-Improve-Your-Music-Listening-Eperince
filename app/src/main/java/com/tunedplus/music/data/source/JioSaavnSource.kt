@@ -179,6 +179,15 @@ class JioSaavnSource @Inject constructor(
         }
     }
 
+    /** Up next after a JioSaavn song comes from JioSaavn's own recommendations, not YouTube. */
+    override val supportsRelated: Boolean get() = mode != JioSaavnMode.SERVER
+
+    override suspend fun related(track: Track): List<Track> = withContext(Dispatchers.IO) {
+        runCatching { direct.recommendations(track.sourceId) }
+            .onFailure { android.util.Log.w("JioSaavn", "recommendations failed: ${it.message}") }
+            .getOrDefault(emptyList())
+    }
+
     override suspend fun getStream(track: Track, preferred: AudioQuality): StreamInfo =
         route({ direct.stream(track.sourceId, preferred) }, { serverStream(track) })
 
