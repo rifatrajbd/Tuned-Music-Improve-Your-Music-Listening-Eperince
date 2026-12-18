@@ -26,7 +26,29 @@ class LyricsViewModel @Inject constructor(
     private val lrcLib: LrcLibService,
     private val lyricsDao: LyricsDao,
     settings: com.tunedplus.music.data.settings.SettingsStore,
+    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
 ) : ViewModel() {
+
+    /**
+     * Per-song timing fix, in ms: how far the song runs ahead of its lyrics. Music videos often
+     * start with an intro the album version doesn't have, so their lyrics would run early.
+     */
+    private val offsets = context.getSharedPreferences("lyrics_offsets", android.content.Context.MODE_PRIVATE)
+    private val _offsetMs = MutableStateFlow(0L)
+    val offsetMs: StateFlow<Long> = _offsetMs.asStateFlow()
+
+    /** The listener long-pressed [line] while it is being sung at [positionMs]: line it up. */
+    fun syncTo(track: Track, line: LyricLine, positionMs: Long) {
+        if (line.startMs < 0) return
+        val offset = positionMs - line.startMs
+        _offsetMs.value = offset
+        offsets.edit().apply { if (offset == 0L) remove(track.id) else putLong(track.id, offset) }.apply()
+    }
+
+    fun resetOffset(track: Track) {
+        _offsetMs.value = 0L
+        offsets.edit().remove(track.id).apply()
+    }
 
     val lyricsPosition = settings.settings.value.lyricsPosition
 
@@ -39,6 +61,7 @@ class LyricsViewModel @Inject constructor(
         if (loadedFor == track.id) return
         loadedFor = track.id
         _state.value = UiState.Loading
+        _offsetMs.value = offsets.getLong(track.id, 0L)
         viewModelScope.launch {
             // 1) Disk cache — instant and offline-friendly.
             val cached = runCatching { lyricsDao.byId(track.id) }.getOrNull()

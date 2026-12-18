@@ -27,9 +27,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +80,7 @@ import kotlin.math.abs
  * Apple-Music-style lyrics that replace the cover when it flips. No card behind them: the lines
  * scroll over the blurred artwork and fade out at the top and bottom edges. The current line sits
  * about a third of the way down, full size and bright; the others are dimmed, slightly smaller,
- * and blurred more the further they are from it. Tap a line to jump there.
+ * and blurred more the further they are from it. Tap a line to jump there; long-press the line being sung to sync the lyrics to the song.
  */
 @Composable
 fun LyricsPanel(
@@ -102,8 +104,18 @@ fun LyricsPanel(
             is UiState.Empty -> Message("No lyrics for this song")
             is UiState.Error -> Message("Couldn't load lyrics")
             is UiState.Success ->
-                if (s.data.synced) SyncedLyrics(s.data, positionMs, align, onSeek)
-                else PlainLyrics(s.data, align)
+                if (s.data.synced) {
+                    val offsetMs by viewModel.offsetMs.collectAsStateWithLifecycle()
+                    SyncedLyrics(
+                        lyrics = s.data,
+                        positionMs = positionMs,
+                        offsetMs = offsetMs,
+                        align = align,
+                        onSeek = onSeek,
+                        onSync = { line -> viewModel.syncTo(track, line, positionMs) },
+                    )
+                    if (offsetMs != 0L) SyncChip(offsetMs, onReset = { viewModel.resetOffset(track) })
+                } else PlainLyrics(s.data, align)
         }
     }
 }
@@ -115,9 +127,18 @@ fun LyricsPanel(
  * Drag to read ahead; the lyrics glide back to the song 3 s after you let go.
  */
 @Composable
-private fun SyncedLyrics(lyrics: Lyrics, positionMs: Long, align: TextAlign, onSeek: (Long) -> Unit) {
+private fun SyncedLyrics(
+    lyrics: Lyrics,
+    positionMs: Long,
+    offsetMs: Long,
+    align: TextAlign,
+    onSeek: (Long) -> Unit,
+    onSync: (LyricLine) -> Unit,
+) {
     val lines = lyrics.lines
-    val active = remember(positionMs, lines) { lines.indexOfLast { it.startMs in 0..positionMs } }
+    // The song's time in the lyrics' clock (music videos often run ahead with an intro).
+    val lyricTime = positionMs - offsetMs
+    val active = remember(lyricTime, lines) { lines.indexOfLast { it.startMs in 0..lyricTime } }
     val count = lines.size + 1 // + the "Lyrics from" credit
 
     val heights = remember(lines) { mutableStateListOf(*Array(count) { 0 }) }
@@ -176,16 +197,21 @@ private fun SyncedLyrics(lyrics: Lyrics, positionMs: Long, align: TextAlign, onS
             content = {
                 lines.forEachIndexed { i, line ->
                     val next = lines.getOrNull(i + 1)?.startMs
-                    LyricRow(
-                        line = line,
-                        distance = if (active < 0) i + 1 else abs(i - active),
-                        isActive = i == active,
-                        isPast = i < active,
-                        breakLongEnough = next != null && next - line.startMs > 3000,
-                        align = align,
-                        onClick = { userOffset = 0f; onSeek(line.startMs) },
-                        modifier = Modifier.onSizeChanged { heights[i] = it.height },
-                    )
+                    // Always one layout child per line, even when a short instrumental gap draws
+                    // nothing: the placement below pairs children with lines by index, so a
+                    // missing child shifted every later line onto its neighbour.
+                    Box(Modifier.onSizeChanged { heights[i] = it.height }) {
+                        LyricRow(
+                            line = line,
+                            distance = if (active < 0) i + 1 else abs(i - active),
+                            isActive = i == active,
+                            isPast = i < active,
+                            breakLongEnough = next != null && next - line.startMs > 3000,
+                            align = align,
+                            onClick = { userOffset = 0f; onSeek(line.startMs + offsetMs) },
+                            onLongClick = { onSync(line) },
+                        )
+                    }
                 }
                 Box(Modifier.onSizeChanged { heights[lines.size] = it.height }) {
                     SourceCredit(lyrics.sourceName, align)
@@ -214,6 +240,7 @@ private fun LyricRow(
     breakLongEnough: Boolean,
     align: TextAlign,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val springy = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
@@ -246,7 +273,7 @@ private fun LyricRow(
             else Modifier
         )
         .clip(MaterialTheme.shapes.medium)
-        .clickable(onClick = onClick)
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
         .padding(horizontal = 8.dp, vertical = 10.dp)
 
     if (line.text.isBlank()) {
@@ -314,6 +341,26 @@ private fun PlainLyrics(lyrics: Lyrics, align: TextAlign) {
             }
             item(key = "source") { SourceCredit(lyrics.sourceName, align) }
         }
+    }
+}
+
+/** Shown while the lyrics are shifted for this song: how much, and a way back. */
+@Composable
+private fun BoxScope.SyncChip(offsetMs: Long, onReset: () -> Unit) {
+    val seconds = "%+.1f s".format(offsetMs / 1000f)
+    Surface(
+        onClick = onReset,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+        // Above the faded bottom edge, so it stays crisp.
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+    ) {
+        Text(
+            "Lyrics synced $seconds · Reset",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 
