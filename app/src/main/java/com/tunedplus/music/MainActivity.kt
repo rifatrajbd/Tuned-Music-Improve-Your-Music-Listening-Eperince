@@ -359,6 +359,8 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     com.tunedplus.music.ui.components.UpdatePrompt(updates)
+    // Once, when music first plays: ask to be allowed to keep playing after a recents clear.
+    com.tunedplus.music.ui.components.BackgroundPlaybackPrompt(isPlaying)
 
     playlistTarget?.let { t ->
         com.tunedplus.music.ui.screens.playlist.AddToPlaylistSheet(track = t, onDismiss = { playlistTarget = null })

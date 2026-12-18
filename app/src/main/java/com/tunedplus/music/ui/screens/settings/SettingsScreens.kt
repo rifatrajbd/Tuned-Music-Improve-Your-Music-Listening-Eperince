@@ -214,6 +214,16 @@ fun PlayerSettingsScreen(
                 item { SwitchRow("Skip silence", "Skip silent parts of tracks", s.skipSilence, vm::setSkipSilence) }
                 item { SwitchRow("Auto skip on error", "Ensure your continuous playback experience", s.autoSkipOnError, vm::setAutoSkipOnError) }
                 item { SwitchRow("Stop music on task clear", "Stop playback when the app is swiped away", s.stopOnTaskClear, vm::setStopOnTaskClear) }
+                item {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val allowed = com.tunedplus.music.ui.components.rememberBackgroundAllowed()
+                    SwitchRow(
+                        "Background playback",
+                        if (allowed) "Music keeps playing when you clear recent apps"
+                        else "Allow Tuned to run in the background so your phone doesn't stop the music",
+                        allowed,
+                    ) { com.tunedplus.music.ui.components.BackgroundPlayback.request(context) }
+                }
             }
         }
     }
