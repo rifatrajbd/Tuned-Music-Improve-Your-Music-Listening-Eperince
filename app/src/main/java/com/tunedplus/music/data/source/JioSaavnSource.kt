@@ -1,6 +1,8 @@
 package com.tunedplus.music.data.source
 
 import com.tunedplus.music.core.config.RemoteConfigRepository
+import com.tunedplus.music.core.model.Album
+import com.tunedplus.music.core.model.Artist
 import com.tunedplus.music.core.model.AudioQuality
 import com.tunedplus.music.core.model.SearchResults
 import com.tunedplus.music.core.model.SourceType
@@ -104,6 +106,21 @@ class JioSaavnSource @Inject constructor(
         }.getOrDefault(emptyList())
         SearchResults(tracks = results)
     }
+
+    // Albums come from jiosaavn.com itself, so there are none in "API server" mode.
+    override suspend fun searchAlbums(query: String): List<Album> =
+        if (mode == JioSaavnMode.SERVER) emptyList() else withContext(Dispatchers.IO) { direct.searchAlbums(query) }
+
+    override suspend fun albumTracks(albumId: String): List<Track> =
+        if (mode == JioSaavnMode.SERVER) emptyList() else withContext(Dispatchers.IO) { direct.albumTracks(albumId) }
+
+    /** Real artists only: the catalogue is full of joined credits ("A;B;C") and faceless entries. */
+    override suspend fun findArtists(query: String): List<Artist> =
+        searchArtists(query, 15).mapNotNull { (name, image) ->
+            val portrait = image?.takeUnless { "artist-default" in it }
+            if (';' in name || (portrait == null && !name.equals(query.trim(), ignoreCase = true))) return@mapNotNull null
+            Artist(id = name, name = name, thumbnailUrl = portrait, source = type)
+        }
 
     /** Look up a real artist portrait (name + image). */
     suspend fun searchArtistPick(query: String): Pair<String, String?>? =

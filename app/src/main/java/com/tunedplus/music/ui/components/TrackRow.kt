@@ -36,7 +36,7 @@ fun TrackRow(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = longPress?.let { handler -> { handler(track) } },
-                onLongClickLabel = "Add to playlist",
+                onLongClickLabel = "More options",
             ),
         colors = ListItemDefaults.colors(
             containerColor = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,

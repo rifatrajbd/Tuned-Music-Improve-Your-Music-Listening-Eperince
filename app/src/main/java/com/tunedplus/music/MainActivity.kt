@@ -23,21 +23,28 @@ import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import com.tunedplus.music.ui.components.Icon
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import kotlinx.coroutines.launch
 import com.tunedplus.music.ui.PlayerViewModel
 import com.tunedplus.music.ui.components.MiniPlayer
 import com.tunedplus.music.ui.navigation.Routes
@@ -138,7 +145,7 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
     val queue by player.queue.collectAsStateWithLifecycle()
     val currentIndex by player.currentIndex.collectAsStateWithLifecycle()
     val loadingMore by player.loadingMore.collectAsStateWithLifecycle()
-    var showNowPlaying by remember { mutableStateOf(false) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -154,9 +161,21 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
         }
     }
 
+    // Long-pressing a song anywhere opens its menu.
+    var menuTarget by remember { mutableStateOf<com.tunedplus.music.core.model.Track?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
+    fun notify(message: String) {
+        uiScope.launch {
+            snackbar.currentSnackbarData?.dismiss() // show the newest at once instead of queueing
+            snackbar.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(Unit) { player.playbackErrors.collect { notify(it) } }
+
     var playlistTarget by remember { mutableStateOf<com.tunedplus.music.core.model.Track?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
-        com.tunedplus.music.ui.screens.playlist.LocalTrackLongPress provides { t -> playlistTarget = t },
+        com.tunedplus.music.ui.screens.playlist.LocalTrackLongPress provides { t -> menuTarget = t },
     ) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
@@ -215,11 +234,15 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                     HomeScreen(
                         onPlay = { track, _ -> player.startRadio(track) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                        onOpenExplore = { navController.navigate(Routes.EXPLORE) },
                     )
                 } }
                 composable(TopLevelDestination.SEARCH.route) { TopLevelScreen {
-                    SearchScreen(onPlay = { track, _ -> player.startRadio(track) })
+                    SearchScreen(
+                        onPlay = { track, _ -> player.startRadio(track) },
+                        onOpenArtist = { navController.navigate(Routes.artist(it.name)) },
+                        onOpenAlbum = { navController.navigate(Routes.album(it.title, it.artistName, it.id)) },
+                        onOpenMood = { navController.navigate(Routes.explore(it)) },
+                    )
                 } }
                 composable(TopLevelDestination.LIBRARY.route) { TopLevelScreen {
                     LibraryScreen(
@@ -232,7 +255,7 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                 composable(TopLevelDestination.OFFLINE.route) { TopLevelScreen {
                     OfflineScreen(onPlay = { track, queue -> player.play(track, queue) }, isOnline = isOnline)
                 } }
-                composable(Routes.EXPLORE) {
+                composable(Routes.EXPLORE, arguments = listOf(optionalArg("mood"))) {
                     ExploreScreen(
                         onPlay = { track, _ -> player.startRadio(track) },
                         onBack = { navController.popBackStack() },
@@ -292,7 +315,7 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                         onPlay = { track, q -> player.play(track, q) },
                     )
                 }
-                composable(Routes.ALBUM) {
+                composable(Routes.ALBUM, arguments = listOf(optionalArg("artist"), optionalArg("id"))) {
                     com.tunedplus.music.ui.screens.detail.DetailScreen(
                         isArtist = false,
                         onPlay = { track, q -> player.play(track, q) },
@@ -324,6 +347,7 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
                 hasNext = hasNext,
                 hasPrevious = hasPrevious,
                 positionFlow = player.positionMs,
+                clock = player.clock,
                 repeatMode = repeatMode,
                 sleepActive = sleepEndMs != null,
                 queue = queue,
@@ -345,6 +369,16 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
             )
         }
     }
+
+    // Last in the box, so messages also show over the full-screen player.
+    SnackbarHost(
+        snackbar,
+        Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            // Clear of the mini player and tab bar while they're on screen.
+            .padding(bottom = if (showNowPlaying) 8.dp else 152.dp),
+    )
     }
 
     // Update check: a dialog (and a Home banner) when a newer release is out.
@@ -362,10 +396,37 @@ private fun TunedRoot(startRoute: String, player: PlayerViewModel = hiltViewMode
     // Once, when music first plays: ask to be allowed to keep playing after a recents clear.
     com.tunedplus.music.ui.components.BackgroundPlaybackPrompt(isPlaying)
 
+    menuTarget?.let { t ->
+        val liked by remember(t.id) { player.isLiked(t) }.collectAsStateWithLifecycle(false)
+        val downloaded by remember(t.id) { player.isDownloaded(t) }.collectAsStateWithLifecycle(false)
+        val downloading by player.downloadsInProgress.collectAsStateWithLifecycle(emptySet())
+        com.tunedplus.music.ui.components.TrackMenuSheet(
+            track = t,
+            isLiked = liked,
+            isDownloaded = downloaded,
+            isDownloading = t.id in downloading,
+            onPlayNext = { player.playNext(t); notify("Playing next: ${t.title}") },
+            onAddToQueue = { player.addToQueue(t); notify("Added to queue: ${t.title}") },
+            onToggleLike = { player.toggleLike(t) },
+            onToggleDownload = { player.toggleDownload(t) },
+            onAddToPlaylist = { playlistTarget = t },
+            onOpenArtist = { navController.navigate(Routes.artist(t.artistName)) },
+            onOpenAlbum = { navController.navigate(Routes.album(t.albumTitle.orEmpty(), t.artistName)) },
+            onDismiss = { menuTarget = null },
+        )
+    }
+
     playlistTarget?.let { t ->
         com.tunedplus.music.ui.screens.playlist.AddToPlaylistSheet(track = t, onDismiss = { playlistTarget = null })
     }
     }
+}
+
+/** A route argument that may be left out. */
+private fun optionalArg(name: String) = navArgument(name) {
+    type = NavType.StringType
+    nullable = true
+    defaultValue = null
 }
 
 /** Top-level tabs sit outside a Scaffold, so pad the status bar here; their TopAppBars use zero insets. */

@@ -11,12 +11,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.net.URLDecoder
 import javax.inject.Inject
 
 /**
- * Backs both the Artist and Album detail screens. Since providers expose search, the detail is
- * built by querying for the artist/album name and listing the matching tracks.
+ * Backs both the Artist and Album detail screens. An album lists its real songs; an artist page
+ * is built by searching for the artist's name.
  */
 @HiltViewModel
 class DetailViewModel @Inject constructor(
@@ -24,7 +23,11 @@ class DetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    val title: String = URLDecoder.decode(savedStateHandle.get<String>("name").orEmpty(), "UTF-8")
+    val title: String = savedStateHandle.get<String>("name").orEmpty() // already decoded by navigation
+
+    /** Set for albums only. */
+    private val albumArtist: String? = savedStateHandle["artist"]
+    private val albumId: String? = savedStateHandle["id"]
 
     private val _state = MutableStateFlow<UiState<List<Track>>>(UiState.Loading)
     val state: StateFlow<UiState<List<Track>>> = _state.asStateFlow()
@@ -34,7 +37,10 @@ class DetailViewModel @Inject constructor(
     fun load() {
         _state.value = UiState.Loading
         viewModelScope.launch {
-            runCatching { repository.search(title).tracks }
+            runCatching {
+                if (albumArtist != null) repository.albumTracks(title, albumArtist, albumId)
+                else repository.search(title).tracks
+            }
                 .onSuccess { tracks -> _state.value = if (tracks.isEmpty()) UiState.Empty else UiState.Success(tracks) }
                 .onFailure { _state.value = UiState.Error(it.message ?: "Couldn't load", it) }
         }

@@ -88,7 +88,7 @@ fun DetailScreen(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(top = 16.dp),
                             )
-                            Text("${tracks.size} songs", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${tracks.size} ${if (tracks.size == 1) "song" else "songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             androidx.compose.foundation.layout.Row(
                                 Modifier.padding(top = 16.dp),
                                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),

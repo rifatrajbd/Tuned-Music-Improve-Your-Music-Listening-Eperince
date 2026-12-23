@@ -1,6 +1,8 @@
 package com.tunedplus.music.core.source
 
 import android.util.Log
+import com.tunedplus.music.core.model.Album
+import com.tunedplus.music.core.model.Artist
 import com.tunedplus.music.core.model.AudioQuality
 import com.tunedplus.music.core.model.HomeSection
 import com.tunedplus.music.core.model.SearchResults
@@ -50,6 +52,35 @@ class SourceResolver @Inject constructor(
             albums = results.flatMap { it.albums },
             artists = results.flatMap { it.artists },
         )
+    }
+
+    suspend fun searchAlbums(query: String): List<Album> =
+        fromAll("albums") { it.searchAlbums(query) }
+            .distinctBy { it.id } // ids are list keys in the UI
+            .distinctBy { "${it.title.lowercase()}|${it.artistName.lowercase()}" }
+
+    suspend fun findArtists(query: String): List<Artist> =
+        fromAll("artists") { it.findArtists(query) }.distinctBy { it.name.lowercase() }
+
+    suspend fun albumTracks(albumId: String): List<Track> {
+        val tracks = fromAll("album tracks") { it.albumTracks(albumId) }
+        return if (settings.settings.value.hideExplicit) tracks.filterNot { it.explicit } else tracks
+    }
+
+    /** Ask every enabled source in parallel; one that fails just adds nothing. */
+    private suspend fun <T> fromAll(what: String, ask: suspend (MusicSource) -> List<T>): List<T> = coroutineScope {
+        active.map { source ->
+            async {
+                try {
+                    ask(source)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "$what failed on ${source.type}: ${e.message}")
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten()
     }
 
     /** Aggregate Home rows from every enabled source (highest-priority source first). */

@@ -1,5 +1,6 @@
 package com.tunedplus.music.ui.screens.explore
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tunedplus.music.core.model.SearchResults
@@ -15,6 +16,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ExploreViewModel @Inject constructor(
     private val repository: MusicRepository,
+    savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val _selected = MutableStateFlow<String?>(null)
@@ -22,6 +24,13 @@ class ExploreViewModel @Inject constructor(
 
     private val _state = MutableStateFlow<UiState<SearchResults>>(UiState.Empty)
     val state: StateFlow<UiState<SearchResults>> = _state.asStateFlow()
+
+    init {
+        // Opened from a mood tile on the Search tab.
+        savedStateHandle.get<String>("mood")?.let { mood ->
+            CATEGORIES.firstOrNull { it.first == mood }?.let { (label, query) -> select(label, query) }
+        }
+    }
 
     fun select(category: String, query: String) {
         _selected.value = category

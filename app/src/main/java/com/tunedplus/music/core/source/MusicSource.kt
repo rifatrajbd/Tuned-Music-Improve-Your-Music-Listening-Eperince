@@ -1,5 +1,7 @@
 package com.tunedplus.music.core.source
 
+import com.tunedplus.music.core.model.Album
+import com.tunedplus.music.core.model.Artist
 import com.tunedplus.music.core.model.AudioQuality
 import com.tunedplus.music.core.model.HomeSection
 import com.tunedplus.music.core.model.Lyrics
@@ -28,6 +30,15 @@ interface MusicSource {
     val priority: Int
 
     suspend fun search(query: String): SearchResults
+
+    /** Albums matching [query]. Default: none. */
+    suspend fun searchAlbums(query: String): List<Album> = emptyList()
+
+    /** Artists matching [query]. Default: none. */
+    suspend fun findArtists(query: String): List<Artist> = emptyList()
+
+    /** The songs on one of this source's albums ([albumId] from [searchAlbums]), in album order. */
+    suspend fun albumTracks(albumId: String): List<Track> = emptyList()
 
     /** Optional home/discovery rows for this source. Default: none. */
     suspend fun getHome(): List<HomeSection> = emptyList()

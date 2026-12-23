@@ -1,6 +1,7 @@
 package com.tunedplus.music.data.source
 
 import android.util.Base64
+import com.tunedplus.music.core.model.Album
 import com.tunedplus.music.core.model.AudioQuality
 import com.tunedplus.music.core.model.SourceType
 import com.tunedplus.music.core.model.StreamInfo
@@ -114,6 +115,27 @@ class JioSaavnDirectApi @Inject constructor(
             name to o.str("image")?.hiResImage()
         }
     }
+
+    fun searchAlbums(query: String, limit: Int = 20): List<Album> {
+        val root = call("search.getAlbumResults", "q" to query, "n" to limit.toString(), "p" to "1")
+        return root.obj()?.get("results")?.arr().orEmpty().mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            val info = o["more_info"]?.obj()
+            Album(
+                id = o.str("id") ?: return@mapNotNull null,
+                title = o.str("title")?.decodeHtml()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null,
+                // Soundtracks and compilations have no primary artist, only a "music" credit.
+                artistName = (o.str("subtitle")?.takeIf { it.isNotBlank() } ?: info?.str("music")).orEmpty().decodeHtml(),
+                thumbnailUrl = o.str("image")?.hiResImage(),
+                year = o.str("year")?.toIntOrNull(),
+                source = SourceType.JIOSAAVN,
+            )
+        }
+    }
+
+    fun albumTracks(albumId: String): List<Track> =
+        call("content.getAlbumDetails", "albumid" to albumId).obj()
+            ?.get("list")?.arr().orEmpty().mapNotNull { it.obj()?.toTrack() }
 
     fun stream(songId: String, preferred: AudioQuality): StreamInfo {
         val root = call("song.getDetails", "pids" to songId).obj() ?: throw IOException("JioSaavn: empty response")

@@ -14,9 +14,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 
 /**
  * Synchronised lyrics from LrcLib (https://lrclib.net) — a free, open, no-auth lyrics API.
@@ -37,6 +40,7 @@ class LrcLibService @Inject constructor(
         .connectTimeout(5, TimeUnit.SECONDS)
         .build()
 
+    /** Null = there are none. Throws when the service couldn't be reached, which says nothing about the song. */
     suspend fun fetch(track: Track): Lyrics? = withContext(Dispatchers.IO) {
         val (title, artist) = searchTerms(track)
         if (title.isBlank()) return@withContext null
@@ -52,13 +56,21 @@ class LrcLibService @Inject constructor(
         val searchUrl = "https://lrclib.net/api/search?track_name=${title.enc()}&artist_name=${artist.enc()}"
         val looseUrl = "https://lrclib.net/api/search?q=${"$artist $title".trim().enc()}"
 
+        val unreachable = AtomicBoolean(false)
+        fun get(url: String) = get(url, onUnreachable = { unreachable.set(true) })
+
         // Race all three; prefer the exact hit, then the best search result.
         coroutineScope {
             val exact = async { get(getUrl)?.let(::parse) }
             val fuzzy = async { get(searchUrl)?.let { best(it, durationS) }?.let(::parse) }
             val loose = async { get(looseUrl)?.let { best(it, durationS) }?.let(::parse) }
-            val found = exact.await() ?: fuzzy.await() ?: loose.await()
+            var found = exact.await() ?: fuzzy.await() ?: loose.await()
+            // The exact hit may only have plain text while another entry for the same song is timed.
+            if (found?.synced == false) {
+                found = get(searchUrl)?.let { best(it, durationS, timedOnly = true) }?.let(::parse) ?: found
+            }
             fuzzy.cancel(); loose.cancel()
+            if (found == null && unreachable.get()) throw IOException("LrcLib unreachable")
             found
         }
     }
@@ -91,30 +103,37 @@ class LrcLibService @Inject constructor(
      * Search returns an array: pick the result whose length matches the song (so a live or
      * extended version doesn't win) and that has synced lyrics.
      */
-    private fun best(body: String, durationS: Long): String? = runCatching {
+    private fun best(body: String, durationS: Long, timedOnly: Boolean = false): String? = runCatching {
         val arr = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonArray ?: return null
         arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
             .filter { o ->
                 val synced = o["syncedLyrics"]?.jsonPrimitive?.contentOrNull()
                 val plain = o["plainLyrics"]?.jsonPrimitive?.contentOrNull()
-                !synced.isNullOrBlank() || !plain.isNullOrBlank()
+                if (timedOnly) !synced.isNullOrBlank() && durationS > 0 &&
+                    abs((o["duration"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0) - durationS) <= 5
+                else !synced.isNullOrBlank() || !plain.isNullOrBlank()
             }
             .maxByOrNull { o ->
                 var score = 0.0
                 if (!o["syncedLyrics"]?.jsonPrimitive?.contentOrNull().isNullOrBlank()) score += 2
                 val d = o["duration"]?.jsonPrimitive?.content?.toDoubleOrNull()
                 if (durationS > 0 && d != null) {
-                    val diff = kotlin.math.abs(d - durationS)
+                    val diff = abs(d - durationS)
                     score += when { diff <= 3 -> 3.0; diff <= 10 -> 1.0; diff > 30 -> -3.0; else -> 0.0 }
                 }
                 score
             }?.toString()
     }.getOrNull()
 
-    private fun get(url: String): String? = runCatching {
-        client.newCall(Request.Builder().url(url).header("User-Agent", "Tuned").build())
-            .execute().use { if (it.isSuccessful) it.body?.string() else null }
-    }.getOrNull()
+    private fun get(url: String, onUnreachable: () -> Unit): String? = try {
+        client.newCall(Request.Builder().url(url).header("User-Agent", "Tuned").build()).execute().use {
+            if (it.code >= 500 || it.code == 429) onUnreachable()
+            if (it.isSuccessful) it.body?.string() else null
+        }
+    } catch (e: IOException) {
+        onUnreachable()
+        null
+    }
 
     private fun String.enc() = java.net.URLEncoder.encode(this, "UTF-8")
     private fun kotlinx.serialization.json.JsonPrimitive.contentOrNull(): String? =

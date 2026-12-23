@@ -20,12 +20,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** Reads the playing song's time and real length (0 = not known yet) straight from the player, in ms. */
+class SongClock(val position: () -> Long, val length: () -> Long)
 
 /**
  * App-side bridge to [PlaybackService].
@@ -46,6 +56,7 @@ class PlayerConnection @Inject constructor(
     private val settings: SettingsStore,
     private val effects: PlaybackEffects,
     private val artwork: com.tunedplus.music.data.artwork.ArtworkResolver,
+    private val savedQueue: SavedQueue,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
@@ -65,8 +76,9 @@ class PlayerConnection @Inject constructor(
     /** Item already retried once with a fresh stream URL (they expire). */
     private var retriedId: String? = null
 
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
+    /** One message per song that couldn't be played, for the UI to show briefly. */
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -101,6 +113,12 @@ class PlayerConnection @Inject constructor(
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
     private var positionJob: Job? = null
 
+    /** The song's exact time, for the lyrics: [positionMs] only changes a few times a second. */
+    val clock = SongClock(
+        position = { controller?.takeIf { it.mediaItemCount > 0 }?.currentPosition ?: _positionMs.value },
+        length = { controller?.duration?.takeIf { it > 0 } ?: 0L },
+    )
+
     // --- radio / session signals ------------------------------------------------
     /** Started from a single song (search, home…): always keep the radio going. */
     private var radioMode = false
@@ -111,12 +129,63 @@ class PlayerConnection @Inject constructor(
     private val skippedArtists = LinkedHashSet<String>()
     private var lastItemId: String? = null
 
+    // --- persistent queue ---------------------------------------------------------
+    /** The restored song, until it's first played: showing it again isn't a listen. */
+    private var restoredId: String? = null
+
+    init {
+        scope.launch {
+            combine(_queueFlow, _currentIndex) { queue, _ -> queue }.collectLatest { queue ->
+                if (queue.isEmpty()) return@collectLatest // not restored yet
+                delay(1000) // let bursts of changes settle
+                saveQueue()
+            }
+        }
+        scope.launch {
+            settings.settings.map { it.persistentQueue }.distinctUntilChanged().collect { on ->
+                if (on) saveQueue() else savedQueue.clear()
+            }
+        }
+    }
+
+    private suspend fun saveQueue() {
+        val tracks = _queueFlow.value
+        if (tracks.isEmpty() || !settings.settings.value.persistentQueue) return
+        savedQueue.save(
+            SavedQueue.Snapshot(
+                tracks = tracks,
+                radio = radioMode,
+                index = _currentIndex.value.coerceIn(0, tracks.lastIndex),
+                positionMs = controller?.currentPosition ?: _positionMs.value,
+            )
+        )
+    }
+
+    /** Put the last queue back, paused where it was. Nothing is streamed until you press play. */
+    private fun restoreQueue() {
+        scope.launch {
+            val saved = savedQueue.load() ?: return@launch
+            val c = controller ?: return@launch
+            if (!settings.settings.value.persistentQueue) return@launch
+            // Something was started while the file was being read: that wins.
+            if (c.mediaItemCount > 0 || _currentTrack.value != null) return@launch
+            saved.tracks.forEach(store::remember)
+            radioMode = saved.radio
+            restoredId = saved.tracks[saved.index].id
+            c.setMediaItems(saved.tracks.map(::mediaItem), saved.index, saved.positionMs)
+            syncState()
+            _positionMs.value = saved.positionMs
+        }
+    }
+
     /** Poll only while actually playing — a forever-loop here was a steady battery drain. */
     private fun startPositionUpdates() {
         if (positionJob?.isActive == true) return
         positionJob = scope.launch {
+            var ticks = 0
             while (controller?.isPlaying == true) {
                 _positionMs.value = controller?.currentPosition ?: 0L
+                if (++ticks % 25 == 0) launch { saveQueue() } // every 10 s, in case the app is killed
                 delay(400)
             }
         }
@@ -126,6 +195,7 @@ class PlayerConnection @Inject constructor(
         positionJob?.cancel()
         positionJob = null
         _positionMs.value = controller?.currentPosition ?: 0L
+        scope.launch { saveQueue() }
     }
 
     fun connect() {
@@ -139,6 +209,7 @@ class PlayerConnection @Inject constructor(
             controller = c
             c.addListener(listener)
             syncState()
+            if (pending.isEmpty() && c.mediaItemCount == 0) restoreQueue()
             pending.toList().also { pending.clear() }.forEach { it(c) }
         }, MoreExecutors.directExecutor())
     }
@@ -152,14 +223,27 @@ class PlayerConnection @Inject constructor(
         override fun onIsPlayingChanged(playing: Boolean) {
             _isPlaying.value = playing
             if (playing) {
-                consecutiveFailures = 0; _error.value = null
+                consecutiveFailures = 0
                 startPositionUpdates()
+                restoredId?.let { id ->
+                    restoredId = null
+                    store.track(id)?.let { notePlayed(it) }
+                    maybeExtendQueue()
+                    prefetchNext()
+                }
             } else {
                 stopPositionUpdates()
             }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            if (item != null && item.mediaId == restoredId) {
+                lastItemId = item.mediaId
+                syncState()
+                _positionMs.value = controller?.currentPosition ?: 0L
+                return
+            }
+            restoredId = null
             // Skip signal: the user jumped away from the previous song within 30 s.
             val prevId = lastItemId
             val prevPos = _positionMs.value
@@ -173,13 +257,7 @@ class PlayerConnection @Inject constructor(
             _positionMs.value = 0L
             syncState()
 
-            item?.mediaId?.let(store::track)?.let { t ->
-                if (sessionPlayed.lastOrNull()?.id != t.id) {
-                    sessionPlayed.addLast(t)
-                    while (sessionPlayed.size > 30) sessionPlayed.removeFirst()
-                }
-                scope.launch { runCatching { repository.recordPlay(t) } }
-            }
+            item?.mediaId?.let(store::track)?.let { notePlayed(it) }
             if (stopAtEndOfSong && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 // Sleep timer "end of this song": the previous song just finished.
                 stopAtEndOfSong = false
@@ -206,6 +284,14 @@ class PlayerConnection @Inject constructor(
             }
             onTrackFailed("Couldn't play \"${id?.let(store::track)?.title ?: "this track"}\"")
         }
+    }
+
+    private fun notePlayed(t: Track) {
+        if (sessionPlayed.lastOrNull()?.id != t.id) {
+            sessionPlayed.addLast(t)
+            while (sessionPlayed.size > 30) sessionPlayed.removeFirst()
+        }
+        scope.launch { runCatching { repository.recordPlay(t) } }
     }
 
     /** Mirror the player's queue/position into the flows the UI observes. */
@@ -313,7 +399,10 @@ class PlayerConnection @Inject constructor(
     fun playNext(track: Track) {
         store.remember(track)
         withController { c ->
-            if (c.mediaItemCount == 0) setQueue(listOf(track)) else c.addMediaItem(c.currentMediaItemIndex + 1, mediaItem(track))
+            if (c.mediaItemCount == 0) setQueue(listOf(track)) else {
+                c.addMediaItem(c.currentMediaItemIndex + 1, mediaItem(track))
+                prefetchNext()
+            }
         }
     }
 
@@ -463,11 +552,12 @@ class PlayerConnection @Inject constructor(
      */
     private fun onTrackFailed(message: String) {
         consecutiveFailures++
-        _error.value = message
         val c = controller ?: return
         if (consecutiveFailures < maxConsecutiveFailures && c.hasNextMediaItem()) {
+            _errors.tryEmit("$message. Skipped to the next song.")
             c.seekToNextMediaItem(); c.prepare(); c.play()
         } else {
+            _errors.tryEmit("$message. Check your connection or try another song.")
             // Give up gracefully; keep the current track shown, stop churning.
             consecutiveFailures = 0
             c.pause()

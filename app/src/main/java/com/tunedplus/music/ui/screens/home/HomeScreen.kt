@@ -1,29 +1,23 @@
 package com.tunedplus.music.ui.screens.home
 
 import com.tunedplus.music.ui.components.rememberArtworkUrl
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Card
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.TopAppBarDefaults
 import com.tunedplus.music.ui.components.Icon
 import com.tunedplus.music.ui.components.Symbols
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -57,7 +51,6 @@ import com.tunedplus.music.ui.components.LoadingState
 fun HomeScreen(
     onPlay: (Track, List<Track>) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenExplore: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -69,9 +62,6 @@ fun HomeScreen(
             scrollBehavior = scrollBehavior,
             title = { Text(greeting(), style = MaterialTheme.typography.headlineMediumEmphasized) },
             actions = {
-                IconButton(onClick = onOpenExplore) {
-                    Icon(Symbols.Explore, contentDescription = "Explore moods and genres")
-                }
                 FilledTonalIconButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 8.dp)) {
                     Icon(Symbols.Settings, contentDescription = "Settings")
                 }
@@ -126,6 +116,17 @@ private fun greeting(): String = when (java.util.Calendar.getInstance().get(java
     else -> "Late night tunes"
 }
 
+/** Tap to play, long-press for the song menu. */
+@Composable
+private fun Modifier.songClickable(track: Track, onClick: () -> Unit): Modifier {
+    val longPress = com.tunedplus.music.ui.screens.playlist.LocalTrackLongPress.current
+    return combinedClickable(
+        onClick = onClick,
+        onLongClick = longPress?.let { handler -> { handler(track) } },
+        onLongClickLabel = "More options",
+    )
+}
+
 @Composable
 private fun SectionTitle(text: String) {
     Text(
@@ -153,7 +154,7 @@ private fun HeroRow(section: HomeSection, onPlay: (Track, List<Track>) -> Unit) 
             Modifier
                 .fillMaxSize()
                 .maskClip(MaterialTheme.shapes.extraLarge)
-                .clickable { onPlay(track, tracks) },
+                .songClickable(track) { onPlay(track, tracks) },
         ) {
             AsyncImage(
                 model = rememberArtworkUrl(track),
@@ -204,7 +205,7 @@ private fun HomeRow(section: HomeSection, onPlay: (Track, List<Track>) -> Unit, 
                 Modifier
                     .width(cell)
                     .clip(MaterialTheme.shapes.large)
-                    .clickable { onPlay(track, section.tracks) },
+                    .songClickable(track) { onPlay(track, section.tracks) },
             ) {
                 AsyncImage(
                     model = rememberArtworkUrl(track),

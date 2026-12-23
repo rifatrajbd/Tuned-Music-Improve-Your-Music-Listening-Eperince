@@ -27,11 +27,17 @@ class PlayerViewModel @Inject constructor(
     val hasNext: StateFlow<Boolean> = playerConnection.hasNext
     val hasPrevious: StateFlow<Boolean> = playerConnection.hasPrevious
     val positionMs: StateFlow<Long> = playerConnection.positionMs
+    val clock = playerConnection.clock
     val repeatMode: StateFlow<Int> = playerConnection.repeatMode
     val sleepTimerEndMs: StateFlow<Long?> = playerConnection.sleepTimerEndMs
     val queue: StateFlow<List<Track>> = playerConnection.queueFlow
     val currentIndex: StateFlow<Int> = playerConnection.currentIndex
     val loadingMore: StateFlow<Boolean> = playerConnection.loadingMore
+    val playbackErrors: kotlinx.coroutines.flow.SharedFlow<String> = playerConnection.errors
+    val downloadsInProgress: kotlinx.coroutines.flow.Flow<Set<String>> = repository.downloadsInProgress
+
+    fun isLiked(track: Track) = repository.isLiked(track.id)
+    fun isDownloaded(track: Track) = repository.isDownloaded(track.id)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val currentIsLiked: StateFlow<Boolean> = currentTrack
@@ -73,13 +79,9 @@ class PlayerViewModel @Inject constructor(
     fun setSleepTimer(minutes: Int) = playerConnection.setSleepTimer(minutes)
     fun jumpTo(index: Int) = playerConnection.jumpTo(index)
 
-    fun toggleLikeCurrent() {
-        val track = currentTrack.value ?: return
-        viewModelScope.launch { repository.toggleLike(track) }
-    }
+    fun toggleLike(track: Track) { viewModelScope.launch { repository.toggleLike(track) } }
+    fun toggleDownload(track: Track) { viewModelScope.launch { repository.toggleDownload(track) } }
 
-    fun toggleDownloadCurrent() {
-        val track = currentTrack.value ?: return
-        viewModelScope.launch { repository.toggleDownload(track) }
-    }
+    fun toggleLikeCurrent() { currentTrack.value?.let { toggleLike(it) } }
+    fun toggleDownloadCurrent() { currentTrack.value?.let { toggleDownload(it) } }
 }

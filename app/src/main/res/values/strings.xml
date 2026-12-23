@@ -14,7 +14,6 @@
 
     <!-- Search -->
     <string name="search_hint">Songs, artists, albums…</string>
-    <string name="search_empty">Search across all your sources</string>
 
     <!-- Library -->
     <string name="library_liked">Liked songs</string>

@@ -26,8 +26,8 @@ android {
         applicationId = "com.tunedplus.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.5"
+        versionCode = 14
+        versionName = "0.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

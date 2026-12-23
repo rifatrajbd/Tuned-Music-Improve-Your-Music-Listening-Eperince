@@ -1,5 +1,6 @@
 package com.tunedplus.music.ui.navigation
 
+import android.net.Uri
 import com.tunedplus.music.ui.components.Symbol
 import com.tunedplus.music.ui.components.Symbols
 
@@ -17,7 +18,7 @@ enum class TopLevelDestination(
 
 object Routes {
     const val NOW_PLAYING = "now_playing"
-    const val EXPLORE = "explore"
+    const val EXPLORE = "explore?mood={mood}"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
     const val SOURCES = "sources"
@@ -31,10 +32,14 @@ object Routes {
     const val HISTORY = "history"
     const val STATS = "stats"
     const val ARTIST = "artist/{name}"
-    const val ALBUM = "album/{name}"
+    const val ALBUM = "album/{name}?artist={artist}&id={id}"
     const val PLAYLIST = "playlist/{id}"
 
-    fun artist(name: String) = "artist/" + java.net.URLEncoder.encode(name, "UTF-8")
-    fun album(name: String) = "album/" + java.net.URLEncoder.encode(name, "UTF-8")
+    fun explore(mood: String) = "explore?mood=" + Uri.encode(mood)
+    fun artist(name: String) = "artist/" + Uri.encode(name)
+
+    /** [id] is the source's album id when known; without it the album is found by name. */
+    fun album(name: String, artist: String, id: String? = null) =
+        "album/" + Uri.encode(name) + "?artist=" + Uri.encode(artist) + (id?.let { "&id=" + Uri.encode(it) } ?: "")
     fun playlist(id: Long) = "playlist/$id"
 }

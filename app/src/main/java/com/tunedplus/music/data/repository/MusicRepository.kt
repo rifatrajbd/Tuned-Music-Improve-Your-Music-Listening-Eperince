@@ -11,6 +11,8 @@ import com.tunedplus.music.data.db.PlayEventEntity
 import com.tunedplus.music.data.db.SongDao
 import com.tunedplus.music.data.db.SongEntity
 import com.tunedplus.music.data.download.DownloadManager
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -29,6 +31,32 @@ class MusicRepository @Inject constructor(
     private val settings: com.tunedplus.music.data.settings.SettingsStore,
 ) {
     suspend fun search(query: String): SearchResults = resolver.searchAll(query)
+
+    /** Songs, albums and artists for the Search screen. */
+    suspend fun searchEverything(query: String): SearchResults = coroutineScope {
+        val albums = async { resolver.searchAlbums(query) }
+        val artists = async { resolver.findArtists(query) }
+        val tracks = resolver.searchAll(query).tracks
+        // Album search ranks obscure namesakes high: lead with albums the top songs come from.
+        val known = tracks.mapNotNull { it.albumTitle?.lowercase() }.toSet()
+        SearchResults(
+            tracks = tracks,
+            albums = albums.await().sortedByDescending { it.title.lowercase() in known },
+            artists = artists.await(),
+        )
+    }
+
+    /**
+     * An album's songs. Without an [id] (opened from a song) the album is looked up by name; if
+     * no source has it, the songs that name it as their album are used.
+     */
+    suspend fun albumTracks(title: String, artist: String, id: String?): List<Track> {
+        val query = "$title $artist".trim()
+        val albumId = id ?: resolver.searchAlbums(query).firstOrNull { it.title.equals(title, ignoreCase = true) }?.id
+        return albumId?.let { resolver.albumTracks(it) }.orEmpty().ifEmpty {
+            search(query).tracks.filter { it.albumTitle.equals(title, ignoreCase = true) }
+        }
+    }
 
     suspend fun homeFeed() = resolver.homeFeed()
 

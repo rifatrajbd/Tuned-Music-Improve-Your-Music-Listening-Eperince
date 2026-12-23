@@ -31,7 +31,7 @@ import com.tunedplus.music.ui.components.Symbols
 
 /**
  * App-wide "do something with this song" hook. Song rows call it on long-press; the root
- * screen answers by opening the Add to playlist sheet. Null where no handler is installed.
+ * screen answers by opening the song menu. Null where no handler is installed.
  */
 val LocalTrackLongPress = compositionLocalOf<((Track) -> Unit)?> { null }
 
